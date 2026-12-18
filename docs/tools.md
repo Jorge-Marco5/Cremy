@@ -105,7 +105,7 @@ Cremy/
 ├── gui/
 │   ├── tools_view.py         # Tarjetas visuales Rich para solicitud de confirmación y resultados
 │   └── render.py             # Captura de tool_calls en streaming/no-streaming y render de historial
-├── persistent/
+├── persistence/
 │   └── db.py                 # Persistencia en SQLite (columna tool_calls y rol 'tool')
 └── utils/
     └── helpers.py            # Lectura y persistencia de configuración en config.json

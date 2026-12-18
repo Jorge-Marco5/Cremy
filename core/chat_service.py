@@ -1,7 +1,7 @@
 from utils.helpers import get_config, write_config
 from gui.render import render_response
 import urllib.request
-from persistent.db import DataService
+from persistence.db import DataService
 import json
 from gui.theme import (
     C_ERROR,

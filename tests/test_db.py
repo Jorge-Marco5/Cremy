@@ -3,7 +3,7 @@ import os
 import tempfile
 import sqlite3
 from unittest.mock import patch
-from persistent.db import DataService
+from persistence.db import DataService
 
 
 class TestDatabaseTools(unittest.TestCase):
@@ -11,7 +11,7 @@ class TestDatabaseTools(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.temp_dir.name, "test_database.db")
-        with patch("persistent.db.file_path", self.db_path):
+        with patch("persistence.db.file_path", self.db_path):
             self.service = DataService()
 
     def tearDown(self):

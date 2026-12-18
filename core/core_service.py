@@ -16,7 +16,7 @@ from utils.helpers import get_config, write_config, parse_option_value, parse_in
 from utils.format_time import format_duration
 from core.chat_service import send_chat_request, clear_context, context
 from gui.render import render_message
-from persistent.db import DataService
+from persistence.db import DataService
 from gui.render import render_conversation, render_banner
 from core.command_service import command_service
 from tools.registry import registry

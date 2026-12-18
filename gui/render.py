@@ -28,7 +28,7 @@ from gui.theme import (
     ansi_hex,
     console,
 )
-from persistent.db import DataService
+from persistence.db import DataService
 from utils.format_time import format_duration
 from utils.helpers import save_usage
 
