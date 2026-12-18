@@ -1,7 +1,24 @@
 from abc import ABC, abstractmethod
 import asyncio
 import inspect
+import json
 from typing import Any, Dict, List, Optional
+
+
+class ToolExecutionError(Exception):
+    """Excepción controlada para errores de negocio o ejecución en herramientas."""
+
+    def __init__(self, message: str, details: Optional[Any] = None):
+        super().__init__(message)
+        self.details = details
+
+
+def _ensure_json_serializable(value: Any) -> Any:
+    """Garantiza que cualquier valor retornado por una herramienta sea serializable a JSON."""
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return str(value)
 
 
 class BaseTool(ABC):
@@ -40,7 +57,8 @@ class BaseTool(ABC):
 
     def run(self, **kwargs) -> Dict[str, Any]:
         """Envoltorio seguro para ejecutar la herramienta capturando excepciones.
-        Soporta automáticamente funciones síncronas o corrutinas asíncronas (asyncio).
+        Soporta automáticamente funciones síncronas o corrutinas asíncronas (asyncio)
+        y garantiza una respuesta siempre serializable a JSON.
         """
         try:
             if inspect.iscoroutinefunction(self.execute):
@@ -52,11 +70,21 @@ class BaseTool(ABC):
 
             return {
                 "success": True,
-                "result": result
+                "result": _ensure_json_serializable(result)
             }
+        except ToolExecutionError as e:
+            error_payload: Dict[str, Any] = {
+                "success": False,
+                "error": str(e) or type(e).__name__,
+                "error_type": type(e).__name__,
+            }
+            if e.details is not None:
+                error_payload["details"] = _ensure_json_serializable(e.details)
+            return error_payload
         except Exception as e:
             return {
                 "success": False,
-                "error": str(e)
+                "error": str(e) or type(e).__name__,
+                "error_type": type(e).__name__,
             }
 

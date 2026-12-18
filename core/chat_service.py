@@ -32,6 +32,8 @@ def _build_messages_payload(messages_list, supports_vision):
         msg_dict = {"role": msg["role"], "content": msg.get("content", "")}
         if "tool_calls" in msg and msg["tool_calls"]:
             msg_dict["tool_calls"] = msg["tool_calls"]
+        if "tool_name" in msg and msg["tool_name"]:
+            msg_dict["tool_name"] = msg["tool_name"]
         if supports_vision and "images" in msg and msg["images"]:
             msg_dict["images"] = msg["images"]
         messages_payload.append(msg_dict)
@@ -186,47 +188,77 @@ def send_chat_request(args, user_input=None, images=None):
                 })
 
             for tc in tool_calls:
-                fn_info = tc.get("function", {})
-                t_name = fn_info.get("name", "")
-                raw_args = fn_info.get("arguments", {})
-                if isinstance(raw_args, str):
-                    try:
-                        args_dict = json.loads(raw_args)
-                    except Exception:
-                        args_dict = {}
-                elif isinstance(raw_args, dict):
-                    args_dict = raw_args
-                else:
+                fn_info = tc.get("function", {}) if isinstance(tc, dict) else {}
+                t_name = fn_info.get("name", "") if isinstance(fn_info, dict) else ""
+                raw_args = fn_info.get("arguments", {}) if isinstance(fn_info, dict) else {}
+
+                try:
+                    args_parse_error = None
                     args_dict = {}
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args)
+                            if isinstance(parsed_args, dict):
+                                args_dict = parsed_args
+                            else:
+                                args_parse_error = (
+                                    f"Los argumentos JSON para '{t_name}' deben ser un objeto, "
+                                    f"no {type(parsed_args).__name__}."
+                                )
+                        except Exception as parse_err:
+                            args_parse_error = f"Argumentos JSON inválidos para '{t_name}': {parse_err}"
+                    elif isinstance(raw_args, dict):
+                        args_dict = raw_args
+                    elif raw_args is not None:
+                        args_parse_error = (
+                            f"Tipo de argumentos no soportado para '{t_name}': {type(raw_args).__name__}."
+                        )
 
-                # Validar disponibilidad y confirmación en tiempo de ejecución
-                if not registry.is_tool_enabled(t_name, tools_cfg):
-                    exec_res = registry.execute_tool(t_name, args_dict, tools_config=tools_cfg)
-                    render_tool_result(t_name, exec_res.get("error"), is_error=True)
-                else:
-                    needs_confirm = registry.is_confirmation_required(t_name, tools_cfg)
-                    if needs_confirm:
-                        confirmed = ask_tool_confirmation(t_name, args_dict)
+                    if args_parse_error:
+                        exec_res = {
+                            "success": False,
+                            "error": args_parse_error,
+                            "error_type": "InvalidArgumentsError",
+                        }
+                        render_tool_result(t_name or "desconocida", exec_res["error"], is_error=True)
+                    elif not registry.is_tool_enabled(t_name, tools_cfg):
+                        exec_res = registry.execute_tool(t_name, args_dict, tools_config=tools_cfg)
+                        render_tool_result(t_name, exec_res.get("error"), is_error=True)
                     else:
-                        confirmed = True
-                        print(f"{C_TOOL}[Ejecutando herramienta: {t_name}]{C_RESET}")
+                        needs_confirm = registry.is_confirmation_required(t_name, tools_cfg)
+                        if needs_confirm:
+                            confirmed = ask_tool_confirmation(t_name, args_dict)
+                        else:
+                            confirmed = True
+                            print(f"{C_TOOL}[Ejecutando herramienta: {t_name}]{C_RESET}")
 
-                    exec_res = registry.execute_tool(t_name, args_dict, tools_config=tools_cfg, confirmed=confirmed)
-                    is_err = not exec_res.get("success", False)
-                    res_display = exec_res.get("result") if not is_err else exec_res.get("error")
-                    render_tool_result(t_name, res_display, is_error=is_err)
+                        exec_res = registry.execute_tool(t_name, args_dict, tools_config=tools_cfg, confirmed=confirmed)
+                        is_err = not exec_res.get("success", False)
+                        res_display = exec_res.get("result") if not is_err else exec_res.get("error")
+                        render_tool_result(t_name, res_display, is_error=is_err)
+                except Exception as tool_err:
+                    exec_res = {
+                        "success": False,
+                        "error": str(tool_err) or type(tool_err).__name__,
+                        "error_type": type(tool_err).__name__,
+                    }
+                    try:
+                        render_tool_result(t_name or "desconocida", exec_res["error"], is_error=True)
+                    except Exception:
+                        print(f"{C_ERROR}Error en herramienta '{t_name}': {exec_res['error']}{C_RESET}")
 
+                tool_content = json.dumps(exec_res, ensure_ascii=False, default=str)
                 tool_msg = {
                     "role": "tool",
                     "tool_name": t_name,
-                    "content": json.dumps(exec_res, ensure_ascii=False)
+                    "content": tool_content
                 }
                 context.append(tool_msg)
                 if args.uuid:
                     dataServices.insert_message({
                         "conversation_uuid": args.uuid,
                         "role": "tool",
-                        "content": json.dumps(exec_res, ensure_ascii=False),
+                        "content": tool_content,
                         "tool_name": t_name
                     })
 

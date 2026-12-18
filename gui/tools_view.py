@@ -17,7 +17,7 @@ from gui.theme import (
 
 def render_tool_call_request(tool_name: str, arguments: Dict[str, Any]):
     """Muestra una tarjeta estilizada en la terminal cuando el modelo solicita ejecutar una herramienta."""
-    args_json = json.dumps(arguments, indent=2, ensure_ascii=False)
+    args_json = json.dumps(arguments, indent=2, ensure_ascii=False, default=str)
     syntax = Syntax(args_json, lexer="json", theme=CatppuccinMochaPygmentsStyle, word_wrap=True)
 
     panel = Panel(
@@ -64,7 +64,7 @@ def render_tool_result(tool_name: str, result: Any, is_error: bool = False):
         border_style = CatppuccinMocha.GREEN
 
     if isinstance(result, (dict, list)):
-        text_content = json.dumps(result, indent=2, ensure_ascii=False)
+        text_content = json.dumps(result, indent=2, ensure_ascii=False, default=str)
         syntax = Syntax(
             text_content, lexer="json", theme=CatppuccinMochaPygmentsStyle, word_wrap=True
         )

@@ -150,6 +150,13 @@ class ToolRegistry:
                 "error": f"La herramienta '{tool_name}' requiere confirmación explícita del usuario y no fue autorizada."
             }
 
+        if not isinstance(arguments, dict):
+            return {
+                "success": False,
+                "error": f"Los argumentos para la herramienta '{tool_name}' deben ser un objeto JSON válido.",
+                "error_type": "TypeError",
+            }
+
         return tool.run(**arguments)
 
 

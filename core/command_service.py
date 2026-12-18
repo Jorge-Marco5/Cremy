@@ -235,7 +235,7 @@ class CommandService:
         data_content = exec_res.get("result") if is_success else exec_res.get("error")
 
         if isinstance(data_content, (dict, list)):
-            formatted_data = json.dumps(data_content, indent=2, ensure_ascii=False)
+            formatted_data = json.dumps(data_content, indent=2, ensure_ascii=False, default=str)
         else:
             formatted_data = str(data_content)
 
