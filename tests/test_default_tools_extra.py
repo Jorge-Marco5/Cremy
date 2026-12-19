@@ -9,6 +9,11 @@ from unittest.mock import MagicMock, patch
 
 from core.environment import EnvironmentRules, SandboxRules, SessionEnvironment
 from tools.definitions import BashTool, WebExtractionTool, WebSearchTool
+from tools.definitions.bash_tool import (
+    _build_restricted_env,
+    _build_shell_argv,
+    detect_platform_shell,
+)
 from tools.definitions.web_search_tool import resolve_tavily_api_key
 from tools.registry import ToolRegistry
 
@@ -102,6 +107,61 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         )
         self.assertNotIn("--unshare-net", argv_net)
         self.assertIn(str(self.proj_dir), argv_net)
+
+    def test_windows_shell_detection_argv_and_clean_env(self):
+        with patch("tools.definitions.bash_tool.os.name", "nt"), \
+             patch("tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" if c == "pwsh" else None):
+            kind, path = detect_platform_shell()
+            self.assertEqual(kind, "pwsh")
+            self.assertIn("pwsh.exe", path)
+
+        self.assertEqual(
+            _build_shell_argv("pwsh", "pwsh.exe", "Get-ChildItem"),
+            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem"],
+        )
+        self.assertEqual(
+            _build_shell_argv("cmd", "cmd.exe", "dir"),
+            ["cmd.exe", "/d", "/s", "/c", "dir"],
+        )
+        self.assertEqual(
+            _build_shell_argv("bash", "/bin/bash", "ls"),
+            ["/bin/bash", "-c", "ls"],
+        )
+
+        # Entorno limpio de Windows no debe filtrar secretos como TAVILY_API_KEY
+        tmp_dir = self.root / "win_tmp"
+        with patch.dict(
+            os.environ,
+            {
+                "PATH": "C:\\Windows\\System32",
+                "SYSTEMROOT": "C:\\Windows",
+                "COMSPEC": "C:\\Windows\\System32\\cmd.exe",
+                "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+                "TAVILY_API_KEY": "super-secret",
+            },
+            clear=True,
+        ):
+            win_env = _build_restricted_env(self.ws_dir, tmp_dir, is_windows=True)
+            self.assertEqual(win_env["SYSTEMROOT"], "C:\\Windows")
+            self.assertEqual(win_env["TEMP"], str(tmp_dir))
+            self.assertEqual(win_env["USERPROFILE"], str(self.ws_dir))
+            self.assertNotIn("TAVILY_API_KEY", win_env)
+
+    def test_windows_rejects_strict_bwrap_and_prompt_includes_os_shell(self):
+        rules = EnvironmentRules(sandbox=SandboxRules(mode="bwrap", require_bwrap=True))
+        env = SessionEnvironment(conversation_uuid="conv-win", workspace_dir=self.ws_dir, rules=rules)
+        tool = BashTool()
+
+        with patch("tools.definitions.bash_tool.os.name", "nt"), \
+             patch("tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "powershell.exe" if c == "powershell" else None):
+            res = tool.run(_env=env, command="Get-Location")
+            self.assertFalse(res["success"])
+            self.assertEqual(res["error_type"], "ToolExecutionError")
+            self.assertIn("Windows", res["error"])
+
+        prompt_block = env.to_system_prompt_block()
+        self.assertIn("sistema:", prompt_block)
+        self.assertIn("shell:", prompt_block)
 
     def test_tavily_api_key_resolution_priority(self):
         with patch.dict(os.environ, {"TAVILY_API_KEY": "key-new", "TAVIRY_API_KEY": "key-old"}, clear=False):
