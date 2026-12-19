@@ -9,6 +9,8 @@ from tools.definitions import (
     EditFileTool,
     DeleteFileTool,
     BashTool,
+    WebSearchTool,
+    WebExtractionTool,
 )
 
 
@@ -29,6 +31,8 @@ class ToolRegistry:
         self.register(EditFileTool())
         self.register(DeleteFileTool())
         self.register(BashTool())
+        self.register(WebSearchTool())
+        self.register(WebExtractionTool())
 
     def register(self, tool: BaseTool):
         """Registra una instancia de herramienta en el registro."""
