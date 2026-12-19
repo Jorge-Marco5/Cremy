@@ -15,10 +15,11 @@ EnvironmentScope = Literal["workspace", "project"]
 @dataclass
 class SandboxRules:
     """Reglas globales para la ejecución de comandos en el sandbox."""
+    mode: str = "auto"
     allow_network: bool = False
     default_timeout: int = 15
     max_timeout: int = 120
-    require_bwrap: bool = True
+    require_bwrap: bool = False
 
 
 @dataclass
@@ -52,10 +53,11 @@ class EnvironmentRules:
                 )
             ),
             sandbox=SandboxRules(
+                mode=str(sbx.get("mode", "auto")),
                 allow_network=bool(sbx.get("allow_network", False)),
                 default_timeout=int(sbx.get("default_timeout", 15)),
                 max_timeout=int(sbx.get("max_timeout", 120)),
-                require_bwrap=bool(sbx.get("require_bwrap", True)),
+                require_bwrap=bool(sbx.get("require_bwrap", False)),
             ),
         )
 
@@ -66,6 +68,7 @@ class SandboxTargetConfig:
     target: EnvironmentScope
     mount_dir: Path
     workdir: Path
+    mode: str
     allow_network: bool
     default_timeout: int
     max_timeout: int
@@ -208,6 +211,7 @@ class SessionEnvironment:
             target=target,  # type: ignore[arg-type]
             mount_dir=mount_dir,
             workdir=mount_dir,
+            mode=self.rules.sandbox.mode,
             allow_network=self.rules.sandbox.allow_network,
             default_timeout=self.rules.sandbox.default_timeout,
             max_timeout=self.rules.sandbox.max_timeout,
@@ -223,6 +227,7 @@ class SessionEnvironment:
             "workspace_exists": self.workspace_dir.exists(),
             "project_dir": str(self.project_dir) if self.project_dir else None,
             "sandbox": {
+                "mode": self.rules.sandbox.mode,
                 "allow_network": self.rules.sandbox.allow_network,
                 "default_timeout": self.rules.sandbox.default_timeout,
                 "max_timeout": self.rules.sandbox.max_timeout,

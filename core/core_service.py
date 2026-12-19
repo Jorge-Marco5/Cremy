@@ -362,6 +362,7 @@ def show_env(args=None):
     table_rules.add_row("Auto-limpiar workspace", "Sí" if rules.workspace_auto_cleanup_on_delete else "No")
     table_rules.add_row("Tamaño máx. archivo", format_bytes(rules.max_file_size_bytes))
     table_rules.add_row("Patrones bloqueados (project)", ", ".join(rules.blocked_project_patterns))
+    table_rules.add_row("Sandbox modo", f"{rules.sandbox.mode} (require_bwrap={'Sí' if rules.sandbox.require_bwrap else 'No'})")
     table_rules.add_row("Sandbox red permitida", "Sí" if rules.sandbox.allow_network else "No (--unshare-net)")
     table_rules.add_row("Sandbox timeout", f"{rules.sandbox.default_timeout}s (máx {rules.sandbox.max_timeout}s)")
 

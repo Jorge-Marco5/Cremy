@@ -207,10 +207,11 @@ DEFAULT_ENVIRONMENT_CONFIG = {
         "id_rsa*",
     ],
     "sandbox": {
+        "mode": "auto",
         "allow_network": False,
         "default_timeout": 15,
         "max_timeout": 120,
-        "require_bwrap": True,
+        "require_bwrap": False,
     },
 }
 
@@ -236,6 +237,8 @@ def get_environment_config() -> dict:
 
     raw_sbx = raw_cfg.get("sandbox")
     if isinstance(raw_sbx, dict):
+        if raw_sbx.get("mode") in ("auto", "bwrap", "restricted"):
+            merged["sandbox"]["mode"] = raw_sbx["mode"]
         if "allow_network" in raw_sbx:
             merged["sandbox"]["allow_network"] = bool(raw_sbx["allow_network"])
         if isinstance(raw_sbx.get("default_timeout"), int) and raw_sbx["default_timeout"] > 0:
