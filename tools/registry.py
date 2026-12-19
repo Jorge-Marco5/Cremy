@@ -101,7 +101,8 @@ class ToolRegistry:
         tool_name: str,
         arguments: Dict[str, Any],
         tools_config: Optional[Dict[str, Any]] = None,
-        confirmed: bool = False
+        confirmed: bool = False,
+        env: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Ejecuta una herramienta validando en el momento de ejecución:
         1. Que el sistema global de herramientas esté habilitado.
@@ -157,7 +158,7 @@ class ToolRegistry:
                 "error_type": "TypeError",
             }
 
-        return tool.run(**arguments)
+        return tool.run(_env=env, **arguments)
 
 
 # Instancia singleton del registro de herramientas

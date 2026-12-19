@@ -1,8 +1,11 @@
 from abc import ABC, abstractmethod
 import asyncio
+from contextvars import ContextVar
 import inspect
 import json
 from typing import Any, Dict, List, Optional
+
+_active_tool_env: ContextVar[Optional[Any]] = ContextVar("cremy_active_tool_env", default=None)
 
 
 class ToolExecutionError(Exception):
@@ -55,11 +58,20 @@ class BaseTool(ABC):
         """
         pass
 
-    def run(self, **kwargs) -> Dict[str, Any]:
+    def get_env(self) -> Any:
+        """Retorna el entorno de sesión activo (workspace, project y reglas globales)."""
+        env = _active_tool_env.get()
+        if env is not None:
+            return env
+        from core.environment import env_manager
+        return env_manager.get_current()
+
+    def run(self, _env: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         """Envoltorio seguro para ejecutar la herramienta capturando excepciones.
-        Soporta automáticamente funciones síncronas o corrutinas asíncronas (asyncio)
-        y garantiza una respuesta siempre serializable a JSON.
+        Soporta automáticamente funciones síncronas o corrutinas asíncronas (asyncio),
+        inyecta el entorno de sesión y garantiza una respuesta siempre serializable a JSON.
         """
+        token = _active_tool_env.set(_env) if _env is not None else None
         try:
             if inspect.iscoroutinefunction(self.execute):
                 result = asyncio.run(self.execute(**kwargs))
@@ -87,4 +99,7 @@ class BaseTool(ABC):
                 "error": str(e) or type(e).__name__,
                 "error_type": type(e).__name__,
             }
+        finally:
+            if token is not None:
+                _active_tool_env.reset(token)
 
