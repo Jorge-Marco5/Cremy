@@ -58,6 +58,8 @@ python main.py
 
 [**1. Tools**](./docs/tools.md)
 
+[**2. Entornos y Rutas Globales**](./docs/environments.md)
+
 ## Configuracion y uso
 
 > **Nota:** Todos los ejemplos a continuación pueden ejecutarse anteponiendo `uv run` (ej. `uv run main.py <accion>` o `uv run Cremy <accion>`), usando `./cremy <accion>`, o directamente con `python main.py <accion>` si ya activaste el entorno virtual (`.venv`).
