@@ -12,7 +12,6 @@ def resolve_tavily_api_key() -> str:
     """Resuelve la API key de Tavily desde variables de entorno o config.json global."""
     api_key = (
         os.getenv("TAVILY_API_KEY")
-        or os.getenv("TAVIRY_API_KEY")
         or get_config("tavily_api_key")
     )
     if not api_key or not str(api_key).strip():
