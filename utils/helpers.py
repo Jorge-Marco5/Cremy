@@ -2,9 +2,9 @@ import json
 import os
 import sys
 from pathlib import Path
+from core.paths import CONFIG_FILE, LEGACY_BASE_DIR
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-CONFIG_FILE = BASE_DIR / "config.json"
+BASE_DIR = LEGACY_BASE_DIR
 file_path = str(CONFIG_FILE)
 
 
@@ -21,6 +21,7 @@ def write_config(key: str, value):
     try:
         current = read_config()
         current[key] = value
+        Path(file_path).parent.mkdir(parents=True, exist_ok=True)
         with open(file_path, "w") as f:
             json.dump(current, f, indent=4)
     except Exception as e:
@@ -192,3 +193,68 @@ def toggle_tools_global(enabled: bool = None) -> bool:
         cfg["enabled"] = not cfg.get("enabled", True)
     write_config("tools_config", cfg)
     return cfg["enabled"]
+
+
+DEFAULT_ENVIRONMENT_CONFIG = {
+    "workspace_auto_cleanup_on_delete": True,
+    "max_file_size_bytes": 2 * 1024 * 1024,
+    "blocked_project_patterns": [
+        ".git",
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "id_rsa*",
+    ],
+    "sandbox": {
+        "allow_network": False,
+        "default_timeout": 15,
+        "max_timeout": 120,
+        "require_bwrap": True,
+    },
+}
+
+
+def get_environment_config() -> dict:
+    """Obtiene la configuración global de entornos completando valores por defecto."""
+    raw_cfg = get_config("environment")
+    merged = {
+        "workspace_auto_cleanup_on_delete": DEFAULT_ENVIRONMENT_CONFIG["workspace_auto_cleanup_on_delete"],
+        "max_file_size_bytes": DEFAULT_ENVIRONMENT_CONFIG["max_file_size_bytes"],
+        "blocked_project_patterns": list(DEFAULT_ENVIRONMENT_CONFIG["blocked_project_patterns"]),
+        "sandbox": dict(DEFAULT_ENVIRONMENT_CONFIG["sandbox"]),
+    }
+    if not isinstance(raw_cfg, dict):
+        return merged
+
+    if "workspace_auto_cleanup_on_delete" in raw_cfg:
+        merged["workspace_auto_cleanup_on_delete"] = bool(raw_cfg["workspace_auto_cleanup_on_delete"])
+    if isinstance(raw_cfg.get("max_file_size_bytes"), int) and raw_cfg["max_file_size_bytes"] > 0:
+        merged["max_file_size_bytes"] = raw_cfg["max_file_size_bytes"]
+    if isinstance(raw_cfg.get("blocked_project_patterns"), list):
+        merged["blocked_project_patterns"] = [str(p) for p in raw_cfg["blocked_project_patterns"]]
+
+    raw_sbx = raw_cfg.get("sandbox")
+    if isinstance(raw_sbx, dict):
+        if "allow_network" in raw_sbx:
+            merged["sandbox"]["allow_network"] = bool(raw_sbx["allow_network"])
+        if isinstance(raw_sbx.get("default_timeout"), int) and raw_sbx["default_timeout"] > 0:
+            merged["sandbox"]["default_timeout"] = raw_sbx["default_timeout"]
+        if isinstance(raw_sbx.get("max_timeout"), int) and raw_sbx["max_timeout"] > 0:
+            merged["sandbox"]["max_timeout"] = raw_sbx["max_timeout"]
+        if "require_bwrap" in raw_sbx:
+            merged["sandbox"]["require_bwrap"] = bool(raw_sbx["require_bwrap"])
+
+    return merged
+
+
+def update_environment_config(updates: dict) -> dict:
+    """Actualiza y persiste la configuración global de entornos en config.json."""
+    cfg = get_environment_config()
+    for key, val in updates.items():
+        if key == "sandbox" and isinstance(val, dict):
+            cfg["sandbox"].update(val)
+        else:
+            cfg[key] = val
+    write_config("environment", cfg)
+    return cfg

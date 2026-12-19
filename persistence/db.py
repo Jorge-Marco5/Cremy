@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 from datetime import datetime
 from uuid import uuid4
-BASE_DIR = Path(__file__).resolve().parent.parent
-file_path = BASE_DIR / "database.db"
+from core.paths import DB_FILE, LEGACY_BASE_DIR
+
+BASE_DIR = LEGACY_BASE_DIR
+file_path = DB_FILE
 
 class DataService:
     def __init__(self):
@@ -23,12 +25,18 @@ class DataService:
                 uuid TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 model TEXT DEFAULT NULL,
+                project_path TEXT DEFAULT NULL,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
             """
         )
         try:
             cursor.execute("ALTER TABLE conversations ADD COLUMN model TEXT DEFAULT NULL;")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE conversations ADD COLUMN project_path TEXT DEFAULT NULL;")
         except sqlite3.OperationalError:
             pass
 
@@ -64,13 +72,13 @@ class DataService:
 
     #Configuraciones
 
-    def create_conversation(self, name: str, model: str = None):
+    def create_conversation(self, name: str, model: str = None, project_path: str = None):
         """Crea una nueva conversacion en la tabla de configuraciones."""
         cursor = self.conn.cursor()
         uuid = str(uuid4())
         cursor.execute(
-            """ INSERT INTO conversations (uuid, name, model) VALUES (?, ?, ?) """,
-            (uuid, name, model)
+            """ INSERT INTO conversations (uuid, name, model, project_path) VALUES (?, ?, ?, ?) """,
+            (uuid, name, model, project_path)
         )
         self.conn.commit()
 
@@ -80,17 +88,27 @@ class DataService:
     def show_all(self):
         """Obtiene todas las conversaciones de la tabla de conversaciones ordenadas de forma descendente en base a la fecha de creacion."""
         cursor = self.conn.cursor()
-        cursor.execute("SELECT uuid, name, created_at, model FROM conversations ORDER BY created_at DESC")
+        cursor.execute("SELECT uuid, name, created_at, model, project_path FROM conversations ORDER BY created_at DESC")
         return cursor.fetchall()
 
     def show_one(self, uuid: str):
         """Obtiene una conversacion específica de la tabla de conversaciones."""
         cursor = self.conn.cursor()
         cursor.execute(
-            "SELECT uuid, name, created_at, model FROM conversations WHERE uuid = ?",
+            "SELECT uuid, name, created_at, model, project_path FROM conversations WHERE uuid = ?",
             (uuid,)
         )
         return cursor.fetchone()
+
+    def update_project_path(self, uuid: str, project_path: str = None) -> bool:
+        """Actualiza o limpia la ruta de proyecto vinculada a una conversación."""
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "UPDATE conversations SET project_path = ? WHERE uuid = ?",
+            (project_path, str(uuid))
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
 
     def show_messages(self, uuid: str, limit: int = 20):
         """Obtiene el historial de mensajes de una conversacion específica."""
