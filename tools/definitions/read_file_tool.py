@@ -21,23 +21,45 @@ class ReadFileTool(BaseTool):
                 "enum": ["workspace", "project"],
                 "description": "Entorno donde buscar el archivo ('workspace' para archivos de la conversación, 'project' para el proyecto del usuario)."
             },
+            "start_line": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 1,
+                "description": "Línea inicial desde donde leer (inicia en 1)."
+            },
             "max_lines": {
                 "type": "integer",
+                "minimum": 1,
+                "default": 200,
                 "description": "Número máximo de líneas a leer (por defecto 200)."
+            },
+            "include_line_numbers": {
+                "type": "boolean",
+                "default": False,
+                "description": "Si es true, antepone el número de línea a cada línea devuelta para facilitar ediciones."
             }
         },
         "required": ["file_path"]
     }
-    require_confirmation = True
-    enabled_by_default = False
+    require_confirmation = False
+    enabled_by_default = True
 
     def execute(self, **kwargs) -> Dict[str, Any]:
         file_path_str = str(kwargs.get("file_path", "")).strip()
         scope = kwargs.get("scope")
-        max_lines = kwargs.get("max_lines") or 200
+        start_line = kwargs.get("start_line")
+        max_lines = kwargs.get("max_lines")
+        include_line_numbers = bool(kwargs.get("include_line_numbers", False))
 
         if not file_path_str:
             raise ValueError("Debes proporcionar una ruta de archivo válida.")
+
+        start_line = 1 if start_line is None else int(start_line)
+        max_lines = 200 if max_lines is None else int(max_lines)
+        if start_line < 1:
+            raise ValueError("start_line debe ser mayor o igual a 1.")
+        if max_lines < 1:
+            raise ValueError("max_lines debe ser mayor o igual a 1.")
 
         from core.environment import env_manager
 
@@ -66,20 +88,33 @@ class ReadFileTool(BaseTool):
                 f"El archivo '{file_path_str}' excede el límite máximo permitido ({max_bytes} bytes)."
             )
 
-        lines = []
+        selected_lines = []
+        total_lines = 0
         truncated = False
+        end_line = start_line - 1
+
         with open(target_path, "r", encoding="utf-8", errors="replace") as f:
-            for idx, line in enumerate(f):
-                if idx >= max_lines:
+            for line_num, line in enumerate(f, start=1):
+                total_lines = line_num
+                if line_num < start_line:
+                    continue
+                if len(selected_lines) >= max_lines:
                     truncated = True
-                    break
-                lines.append(line)
+                    continue
+                if include_line_numbers:
+                    selected_lines.append(f"{line_num}: {line}")
+                else:
+                    selected_lines.append(line)
+                end_line = line_num
 
         result: Dict[str, Any] = {
             "file_path": str(target_path),
-            "lines_read": len(lines),
+            "start_line": start_line,
+            "end_line": end_line if selected_lines else start_line - 1,
+            "total_lines": total_lines,
+            "lines_read": len(selected_lines),
             "truncated": truncated,
-            "content": "".join(lines)
+            "content": "".join(selected_lines)
         }
         if resolved_scope:
             result["scope"] = resolved_scope
