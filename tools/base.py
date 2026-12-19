@@ -63,8 +63,10 @@ class BaseTool(ABC):
         env = _active_tool_env.get()
         if env is not None:
             return env
-        from core.environment import env_manager
-        return env_manager.get_current()
+        from core.environment import SessionEnvironment, env_manager
+        if env_manager.has_active_environment():
+            return env_manager.get_current()
+        return SessionEnvironment(ephemeral=True)
 
     def run(self, _env: Optional[Any] = None, **kwargs) -> Dict[str, Any]:
         """Envoltorio seguro para ejecutar la herramienta capturando excepciones.
