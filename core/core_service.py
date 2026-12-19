@@ -156,6 +156,18 @@ def chat(args):
     """
     render_banner();
 
+    # Validar proyecto si fue pasado por CLI antes de crear la conversación
+    project_arg = getattr(args, "project", None)
+    validated_project_path = None
+    if project_arg:
+        from pathlib import Path
+        candidate = Path(project_arg).expanduser().resolve()
+        if not candidate.exists() or not candidate.is_dir():
+            print(f"\n{C_ERROR}Error: La ruta de proyecto '{project_arg}' no existe o no es un directorio.{C_RESET}")
+            return 1
+        validated_project_path = str(candidate)
+    print(f'Project: {validated_project_path}')
+
     if not getattr(args, "text", None):
         req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
         args.text = req
@@ -171,17 +183,6 @@ def chat(args):
 
     # Limpiar el contexto en memoria para una nueva conversación
     clear_context()
-
-    # Validar proyecto si fue pasado por CLI antes de crear la conversación
-    project_arg = getattr(args, "project", None)
-    validated_project_path = None
-    if project_arg:
-        from pathlib import Path
-        candidate = Path(project_arg).expanduser().resolve()
-        if not candidate.exists() or not candidate.is_dir():
-            print(f"\n{C_ERROR}Error: La ruta de proyecto '{project_arg}' no existe o no es un directorio.{C_RESET}")
-            return 1
-        validated_project_path = str(candidate)
 
     initial_input = args.text
     initial_prompt = initial_input
