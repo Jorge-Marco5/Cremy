@@ -7,7 +7,7 @@ from core.core_service import (
     change_models, change_host, system_prompt, show_usage,
     show_options, set_option, reset_options, think_handler,
     show_tools, enable_tool, disable_tool, set_tool_confirmation,
-    toggle_tools_handler, max_iterations, render_banner, show_env
+    toggle_tools_handler, max_iterations, tavily_config, render_banner, show_env
 )
 from core.paths import ensure_app_dirs, migrate_legacy_files
 from utils.helpers import file_path
@@ -128,6 +128,9 @@ def main():
         parser_max_iteratons = subparsers.add_parser("max_iterations", help="Numero maximo de llamadas e iteraciones a herramientas para evitar llamadas infinitas")
         parser_max_iteratons.add_argument("-v", "--value", help="Numero de iteraciones")
         parser_max_iteratons.set_defaults(func=max_iterations)
+
+        parser_tavily_conig = subparsers.add_parser("tavily_config", help="Numero maximo de llamadas e iteraciones a herramientas para evitar llamadas infinitas")
+        parser_tavily_conig.set_defaults(func=tavily_config)
 
         parser_env = subparsers.add_parser("env", help="Mostrar rutas globales de Cremy y configuración de entornos")
         parser_env.set_defaults(func=show_env)

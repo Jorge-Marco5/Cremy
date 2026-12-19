@@ -773,6 +773,18 @@ def toggle_tools_handler(args):
     return 0
 
 
+def tavily_config(args):
+    """Configuracion del numero maximo de iteraciones en llamadas a tools"""
+    try:
+        if not getattr(args, "auth", None):
+            value = questionary.password("Ingresa tu API_KEY de tavily").ask()
+            write_config("tavily_api_key", value)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nCredenciales configuradas.{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar el maximo de iteraciones: {e}{Style.RESET_ALL}")
+        return 1
+
 def max_iterations(args):
     """Configuracion del numero maximo de iteraciones en llamadas a tools"""
     try:
@@ -780,7 +792,7 @@ def max_iterations(args):
             print(f"\n{ansi_hex(CatppuccinMocha.GREEN)}Maximo de iteraciones actualmente: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config("max_iterations")}\n")
             print(f"{C_WARNING}{Style.BRIGHT}No se ingreso un valor.{Style.RESET_ALL}")
             return 1
-        write_config("max_iterations", args.value)
+        write_config("max_iterations", int(args.value) or 5)
         print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nMaximo de iteraciones actualizado a {ansi_hex(CatppuccinMocha.SAPPHIRE)}{args.value}.{Style.RESET_ALL}")
         return 0
     except Exception as e:
