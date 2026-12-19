@@ -3,7 +3,11 @@ from tools.base import BaseTool
 from tools.definitions import (
     DateTimeTool,
     CalculatorTool,
+    ListFilesTool,
     ReadFileTool,
+    WriteFileTool,
+    EditFileTool,
+    DeleteFileTool,
     BashTool,
 )
 
@@ -19,7 +23,11 @@ class ToolRegistry:
         """Registra las herramientas integradas por defecto."""
         self.register(DateTimeTool())
         self.register(CalculatorTool())
+        self.register(ListFilesTool())
         self.register(ReadFileTool())
+        self.register(WriteFileTool())
+        self.register(EditFileTool())
+        self.register(DeleteFileTool())
         self.register(BashTool())
 
     def register(self, tool: BaseTool):
