@@ -7,7 +7,7 @@ from core.core_service import (
     change_models, change_host, system_prompt, show_usage,
     show_options, set_option, reset_options, think_handler,
     show_tools, enable_tool, disable_tool, set_tool_confirmation,
-    toggle_tools_handler, render_banner, show_env
+    toggle_tools_handler, max_iterations, render_banner, show_env
 )
 from core.paths import ensure_app_dirs, migrate_legacy_files
 from utils.helpers import file_path
@@ -30,7 +30,8 @@ default_data = {
     "options": {},
     "system_prompt": "Eres un asistente útil.",
     "models": {},
-    "usage":{}
+    "usage":{},
+    "max_iterations":5,
 }
 
 if not os.path.exists(file_path):
@@ -123,6 +124,10 @@ def main():
 
         parser_toggle_tools = subparsers.add_parser("toggle_tools", help="Activar o desactivar el uso de herramientas globalmente")
         parser_toggle_tools.set_defaults(func=toggle_tools_handler)
+        
+        parser_max_iteratons = subparsers.add_parser("max_iterations", help="Numero maximo de llamadas e iteraciones a herramientas para evitar llamadas infinitas")
+        parser_max_iteratons.add_argument("-v", "--value", help="Numero de iteraciones")
+        parser_max_iteratons.set_defaults(func=max_iterations)
 
         parser_env = subparsers.add_parser("env", help="Mostrar rutas globales de Cremy y configuración de entornos")
         parser_env.set_defaults(func=show_env)

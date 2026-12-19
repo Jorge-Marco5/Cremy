@@ -174,7 +174,7 @@ def send_chat_request(args, user_input=None, images=None):
         response_content, exit_code, tool_calls = render_response(str(model), req, bool(stream))
 
         # Ciclo de ejecución de herramientas (tope de 5 iteraciones)
-        max_iterations = 5
+        max_iterations = get_config('max_iterations') or 5
         iteration = 0
 
         while exit_code == 0 and tool_calls and iteration < max_iterations:

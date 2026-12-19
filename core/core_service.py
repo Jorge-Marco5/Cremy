@@ -166,7 +166,7 @@ def chat(args):
             print(f"\n{C_ERROR}Error: La ruta de proyecto '{project_arg}' no existe o no es un directorio.{C_RESET}")
             return 1
         validated_project_path = str(candidate)
-    print(f'Project: {validated_project_path}')
+        print(f'Project: {validated_project_path}')
 
     if not getattr(args, "text", None):
         req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
@@ -770,3 +770,18 @@ def toggle_tools_handler(args):
     else:
         print(f"{C_WARNING}{Style.BRIGHT}\nSistema de herramientas desactivado globalmente.{Style.RESET_ALL}")
     return 0
+
+
+def max_iterations(args):
+    """Configuracion del numero maximo de iteraciones en llamadas a tools"""
+    try:
+        if not args.value:
+            print(f"\n{ansi_hex(CatppuccinMocha.GREEN)}Maximo de iteraciones actualmente: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config("max_iterations")}\n")
+            print(f"{C_WARNING}{Style.BRIGHT}No se ingreso un valor.{Style.RESET_ALL}")
+            return 1
+        write_config("max_iterations", args.value)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nMaximo de iteraciones actualizado a {ansi_hex(CatppuccinMocha.SAPPHIRE)}{args.value}.{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar el maximo de iteraciones: {e}{Style.RESET_ALL}")
+        return 1
