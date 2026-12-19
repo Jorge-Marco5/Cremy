@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 import fnmatch
+import platform
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -238,18 +239,26 @@ class SessionEnvironment:
         }
 
     def to_system_prompt_block(self) -> str:
-        """Genera un bloque conciso para el system prompt describiendo los entornos activos."""
+        """Genera un bloque conciso para el system prompt describiendo los entornos activos y el SO."""
         project_line = (
             f"- project: ACTIVO ({self.project_dir}). Úsalo para leer, analizar o modificar archivos del proyecto del usuario."
             if self.project_dir
             else "- project: NO VINCULADO. Si necesitas acceder a archivos de un proyecto del usuario, pídele que lo vincule con '/project <ruta>'."
         )
         net_status = "permitida" if self.rules.sandbox.allow_network else "deshabilitada"
+        os_name = platform.system() or "Desconocido"
+        shell_label = "desconocida"
+        try:
+            from tools.definitions.bash_tool import detect_platform_shell
+            shell_label, _ = detect_platform_shell()
+        except Exception:
+            pass
         return (
             "[Entornos de trabajo disponibles]\n"
+            f"- sistema: {os_name} (shell: {shell_label}). Genera comandos compatibles con esta plataforma.\n"
             f"- workspace: ACTIVO ({self.workspace_dir}). Espacio aislado de esta conversación para planes, notas, borradores y archivos temporales.\n"
             f"{project_line}\n"
-            f"- sandbox (terminal): aislado por objetivo (target='workspace' o target='project'), red {net_status}, timeout máximo {self.rules.sandbox.max_timeout}s."
+            f"- sandbox (terminal): modo '{self.rules.sandbox.mode}', aislado por objetivo (target='workspace' o target='project'), red {net_status}, timeout máximo {self.rules.sandbox.max_timeout}s."
         )
 
 

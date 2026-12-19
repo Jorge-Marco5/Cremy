@@ -1,9 +1,10 @@
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from tools.base import BaseTool, ToolExecutionError
 
@@ -30,12 +31,87 @@ def _is_bwrap_usable(bwrap_path: str) -> bool:
     return _BWRAP_PROBE_CACHE
 
 
-def _find_shell() -> str:
-    """Encuentra el binario de bash o sh compatible con Linux PC y Android/Termux."""
-    shell = shutil.which("bash") or shutil.which("sh")
-    if not shell:
-        raise ToolExecutionError("No se encontró un intérprete de shell ('bash' o 'sh') en el sistema.")
-    return shell
+def detect_platform_shell() -> Tuple[str, str]:
+    """Detecta el intérprete de shell adecuado para Linux, macOS, Termux o Windows.
+
+    Retorna (shell_kind, shell_path).
+    """
+    if os.name == "nt":
+        for candidate in ("pwsh", "powershell", "cmd"):
+            found = shutil.which(candidate)
+            if found:
+                return candidate, found
+        comspec = os.environ.get("COMSPEC")
+        if comspec:
+            return "cmd", comspec
+        raise ToolExecutionError(
+            "No se encontró un intérprete de comandos en Windows ('pwsh', 'powershell' o 'cmd')."
+        )
+
+    for candidate in ("bash", "sh"):
+        found = shutil.which(candidate)
+        if found:
+            return candidate, found
+    raise ToolExecutionError("No se encontró un intérprete de shell ('bash' o 'sh') en el sistema.")
+
+
+def _build_shell_argv(shell_kind: str, shell_path: str, command: str) -> List[str]:
+    """Construye el vector de argumentos nativo para ejecutar un comando según el intérprete."""
+    if shell_kind in ("pwsh", "powershell"):
+        return [shell_path, "-NoProfile", "-NonInteractive", "-Command", command]
+    if shell_kind == "cmd":
+        return [shell_path, "/d", "/s", "/c", command]
+    return [shell_path, "-c", command]
+
+
+def _build_restricted_env(workdir: Path, tmp_dir: Path, is_windows: bool) -> Dict[str, str]:
+    """Construye un entorno mínimo sin filtrar secretos (API keys, tokens) del proceso padre."""
+    if is_windows:
+        env: Dict[str, str] = {}
+        for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"):
+            val = os.environ.get(key)
+            if val:
+                env[key] = val
+        env["USERPROFILE"] = str(workdir)
+        env["HOME"] = str(workdir)
+        env["TEMP"] = str(tmp_dir)
+        env["TMP"] = str(tmp_dir)
+        return env
+
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": str(workdir),
+        "TMPDIR": str(tmp_dir),
+    }
+    if "PREFIX" in os.environ:
+        env["PREFIX"] = os.environ["PREFIX"]
+    return env
+
+
+def _terminate_process_tree(proc: subprocess.Popen, is_windows: bool) -> None:
+    """Termina el proceso y sus subprocesos hijos de forma segura en Windows y POSIX."""
+    if is_windows:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            return
+        except Exception:
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except Exception:
+            pass
+
+    try:
+        proc.kill()
+    except Exception:
+        pass
 
 
 class BashTool(BaseTool):
@@ -44,15 +120,15 @@ class BashTool(BaseTool):
     primary_arg = "command"
     description = (
         "Ejecuta un comando de terminal dentro del entorno elegido ('workspace' o 'project'). "
-        "En Linux PC usa aislamiento Bubblewrap (bwrap) por defecto; en entornos como Termux "
-        "utiliza modo restringido al directorio objetivo."
+        "En Linux PC usa aislamiento Bubblewrap (bwrap) por defecto; en Windows, macOS o Termux "
+        "utiliza modo restringido al directorio objetivo con el intérprete nativo del sistema."
     )
     parameters = {
         "type": "object",
         "properties": {
             "command": {
                 "type": "string",
-                "description": "El comando a ejecutar en la terminal (ej. 'ls -la', 'python3 script.py')."
+                "description": "El comando a ejecutar en la terminal (adaptado al SO/shell activo)."
             },
             "target": {
                 "type": "string",
@@ -110,6 +186,7 @@ class BashTool(BaseTool):
     def _run_bwrap(
         self,
         bwrap_path: str,
+        shell_kind: str,
         shell_bin: str,
         command: str,
         sbx_cfg: Any,
@@ -137,12 +214,13 @@ class BashTool(BaseTool):
             try:
                 stdout, stderr = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _terminate_process_tree(proc, is_windows=False)
                 stdout, stderr = proc.communicate()
                 return {
                     "command": command,
                     "target": sbx_cfg.target,
                     "workdir": str(sbx_cfg.workdir),
+                    "shell": shell_kind,
                     "isolation": "bwrap",
                     "exit_code": -1,
                     "stdout": stdout or "",
@@ -154,6 +232,7 @@ class BashTool(BaseTool):
                 "command": command,
                 "target": sbx_cfg.target,
                 "workdir": str(sbx_cfg.workdir),
+                "shell": shell_kind,
                 "isolation": "bwrap",
                 "exit_code": proc.returncode,
                 "stdout": stdout,
@@ -164,58 +243,68 @@ class BashTool(BaseTool):
 
     def _run_restricted(
         self,
+        shell_kind: str,
         shell_bin: str,
         command: str,
         sbx_cfg: Any,
         timeout: int,
     ) -> Dict[str, Any]:
-        minimal_env = {
-            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            "HOME": str(sbx_cfg.workdir),
+        is_windows = os.name == "nt"
+        tmp_dir = Path(tempfile.mkdtemp(prefix="cremy_tmp_"))
+        argv = _build_shell_argv(shell_kind, shell_bin, command)
+        minimal_env = _build_restricted_env(sbx_cfg.workdir, tmp_dir, is_windows=is_windows)
+
+        popen_kwargs: Dict[str, Any] = {
+            "cwd": str(sbx_cfg.workdir),
+            "env": minimal_env,
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
         }
-        if "PREFIX" in os.environ:
-            minimal_env["PREFIX"] = os.environ["PREFIX"]
-        if "TMPDIR" in os.environ:
-            minimal_env["TMPDIR"] = os.environ["TMPDIR"]
+        if is_windows:
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
 
         try:
-            result = subprocess.run(
-                command,
-                shell=True,
-                executable=shell_bin,
-                cwd=str(sbx_cfg.workdir),
-                env=minimal_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
+            proc = subprocess.Popen(argv, **popen_kwargs)
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _terminate_process_tree(proc, is_windows=is_windows)
+                stdout, stderr = proc.communicate()
+                return {
+                    "command": command,
+                    "target": sbx_cfg.target,
+                    "workdir": str(sbx_cfg.workdir),
+                    "shell": shell_kind,
+                    "isolation": "restricted",
+                    "exit_code": -1,
+                    "stdout": stdout or "",
+                    "stderr": stderr or "",
+                    "error": f"Tiempo límite de ejecución agotado ({timeout} segundos).",
+                }
+
             return {
                 "command": command,
                 "target": sbx_cfg.target,
                 "workdir": str(sbx_cfg.workdir),
+                "shell": shell_kind,
                 "isolation": "restricted",
-                "exit_code": result.returncode,
-                "stdout": result.stdout,
-                "stderr": result.stderr,
+                "exit_code": proc.returncode,
+                "stdout": stdout,
+                "stderr": stderr,
             }
-        except subprocess.TimeoutExpired as exc:
-            return {
-                "command": command,
-                "target": sbx_cfg.target,
-                "workdir": str(sbx_cfg.workdir),
-                "isolation": "restricted",
-                "exit_code": -1,
-                "stdout": (exc.stdout or "") if isinstance(exc.stdout, str) else "",
-                "stderr": (exc.stderr or "") if isinstance(exc.stderr, str) else "",
-                "error": f"Tiempo límite de ejecución agotado ({timeout} segundos).",
-            }
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def execute(self, **kwargs) -> Dict[str, Any]:
         command = str(kwargs.get("command", "")).strip()
         target = str(kwargs.get("target") or "workspace").strip().lower()
 
         if not command:
-            raise ValueError("El comando bash no puede estar vacío.")
+            raise ValueError("El comando de terminal no puede estar vacío.")
 
         sbx_cfg = self.get_env().get_sandbox_config(target)
         raw_timeout = kwargs.get("timeout_seconds")
@@ -230,15 +319,23 @@ class BashTool(BaseTool):
                 f"El timeout solicitado ({timeout}s) excede el máximo permitido ({sbx_cfg.max_timeout}s)."
             )
 
-        shell_bin = _find_shell()
+        shell_kind, shell_bin = detect_platform_shell()
         mode = sbx_cfg.mode
-        bwrap_path = shutil.which("bwrap")
+
+        if os.name == "nt":
+            if mode == "bwrap" or sbx_cfg.require_bwrap:
+                raise ToolExecutionError(
+                    "Bubblewrap (bwrap) solo está disponible en Linux. "
+                    "En Windows configura environment.sandbox.mode='auto' o 'restricted' y require_bwrap=false."
+                )
+            return self._run_restricted(shell_kind, shell_bin, command, sbx_cfg, timeout)
 
         if mode == "restricted":
-            return self._run_restricted(shell_bin, command, sbx_cfg, timeout)
+            return self._run_restricted(shell_kind, shell_bin, command, sbx_cfg, timeout)
 
+        bwrap_path = shutil.which("bwrap")
         if bwrap_path and _is_bwrap_usable(bwrap_path):
-            return self._run_bwrap(bwrap_path, shell_bin, command, sbx_cfg, timeout)
+            return self._run_bwrap(bwrap_path, shell_kind, shell_bin, command, sbx_cfg, timeout)
 
         if mode == "bwrap" or sbx_cfg.require_bwrap:
             raise ToolExecutionError(
@@ -246,4 +343,4 @@ class BashTool(BaseTool):
                 "Instala 'bubblewrap' o configura environment.sandbox.mode='restricted' (ej. en Termux)."
             )
 
-        return self._run_restricted(shell_bin, command, sbx_cfg, timeout)
+        return self._run_restricted(shell_kind, shell_bin, command, sbx_cfg, timeout)
