@@ -119,9 +119,17 @@ Cremy/
 | :--- | :--- | :---: | :---: | :--- |
 | **Fecha y Hora** | `get_current_datetime` | Automática | Activada | Obtiene la fecha, hora, día de la semana y formato ISO local. |
 | **Calculadora** | `calculator` | Automática | Activada | Evalúa operaciones matemáticas de forma segura mediante análisis sintáctico (`ast`), sin usar `eval()`. |
-| **Lectura de Archivos** | `read_file` | Requerida  | Desactivada | Lee el contenido de archivos de texto locales con límite de líneas configurable. |
-| **Shell Bash** | `execute_bash` | Requerida | Desactivada | Ejecuta comandos en `/bin/bash` con límite de tiempo y captura de `stdout`/`stderr`. |
+| **Shell Bash** | `execute_bash` | Requerida | Desactivada | Ejecuta un comando de terminal dentro del entorno elegido ('workspace' o 'project'). En Linux PC usa aislamiento Bubblewrap (bwrap) por defecto; en Windows, macOS o Termux utiliza modo restringido al directorio objetivo con el intérprete nativo del sistema. |
+| **Listar archivos** | `list_files` | Requerida | Activada | Lista los archivos y subdirectorios dentro del entorno 'workspace' o 'project', respetando las reglas de seguridad configuradas. |
+| **Leer archivo** | `read_file` | Requerida | Activada | Lee el contenido de un archivo de texto en el sistema de archivos local. |
+| **Escribir archivo** | `write_file` | Requerida | Activada | Crea o sobrescribe un archivo de texto dentro del entorno 'workspace' (por defecto) o 'project'. Crea automáticamente los directorios padre si no existen. |
+| **Editar archivo** | `edit_file` | Requerida | Activada | Edita un archivo existente reemplazando un bloque de texto exacto por otro dentro del entorno 'workspace' o 'project'. |
+| **Borrar archivo** | `delete_file` | Requerida | Activada | Elimina un archivo regular dentro del entorno 'workspace' (por defecto) o 'project'. No elimina directorios para prevenir borrados recursivos accidentales. |
+| **Busqueda web** | `web_search` | Requerida | Activada | Usa la API de Tavily web search para la busqueda de informacion en la web, devuelve resultados filtrados y en fragmentos listos para que el modelo los lea. |
+| **Extraccion web** | `web_extraction` | Requerida | Activada | Usa la API de Tavily Extract para extraer contenido limpio en markdown o texto plano listo para que el LLM pueda leer, puede extraer desde una URL hasta un lote de 20 |
 
+
+> IMPORTANTE! Para el uso de funciones de busqueda web 'web_search' y extraccion web 'web_extraction' es necesario contar con una API KEY en la plataforma [Tavily](https://app.tavily.com/) y configurarla en el agente usando el comando *tavily_config*
 ---
 
 ## Gestión y Comandos CLI
