@@ -74,7 +74,8 @@ class EditFileTool(BaseTool):
                 f"({env.rules.max_file_size_bytes} bytes)."
             )
 
-        raw_content = target_path.read_text(encoding="utf-8")
+        with open(target_path, "r", encoding="utf-8", newline="") as f:
+            raw_content = f.read()
         uses_crlf = "\r\n" in raw_content
 
         normalized_content = raw_content.replace("\r\n", "\n")
@@ -111,7 +112,8 @@ class EditFileTool(BaseTool):
                 f"({env.rules.max_file_size_bytes} bytes)."
             )
 
-        target_path.write_text(new_content, encoding="utf-8")
+        with open(target_path, "w", encoding="utf-8", newline="") as f:
+            f.write(new_content)
 
         return {
             "scope": resolved_scope,
