@@ -60,46 +60,50 @@ def instant_req(args):
 
     args.uuid = None
     project_arg = getattr(args, "project", None)
+    prev_env = env_manager.get_current() if env_manager.has_active_environment() else None
     try:
         env_manager.start_ephemeral_env(project_path=project_arg)
     except Exception as env_err:
         print(f"\n{C_ERROR}Error al vincular proyecto: {env_err}{C_RESET}")
         return 1
 
-    stripped = req.strip()
-    if not stripped:
-        return 0
+    try:
+        stripped = req.strip()
+        if not stripped:
+            return 0
 
-    # Soporte para comandos de imagen interactiva (/image o /img)
-    if stripped.startswith(("/image", "/img")):
+        # Soporte para comandos de imagen interactiva (/image o /img)
+        if stripped.startswith(("/image", "/img")):
+            prompt, attached_images = parse_interactive_image_input(req)
+            if attached_images:
+                return send_chat_request(args, user_input=prompt, images=attached_images)
+            else:
+                print(f"{C_WARNING}Uso: {C_INFO}/image <ruta_de_imagen> [pregunta opcional]{C_RESET}")
+                return 1
+
+        if command_service.is_command(stripped):
+            dispatch_res = command_service.dispatch(stripped, args)
+            if dispatch_res.should_exit:
+                return 0
+            if dispatch_res.should_skip_model:
+                return dispatch_res.exit_code
+            if dispatch_res.enriched_prompt:
+                prompt_to_send, attached_images = parse_interactive_image_input(dispatch_res.enriched_prompt)
+                if attached_images:
+                    return send_chat_request(args, user_input=prompt_to_send, images=attached_images)
+                else:
+                    return send_chat_request(args, user_input=dispatch_res.enriched_prompt)
+            if dispatch_res.handled:
+                return dispatch_res.exit_code
+
+        # Entrada normal del usuario
         prompt, attached_images = parse_interactive_image_input(req)
         if attached_images:
             return send_chat_request(args, user_input=prompt, images=attached_images)
         else:
-            print(f"{C_WARNING}Uso: {C_INFO}/image <ruta_de_imagen> [pregunta opcional]{C_RESET}")
-            return 1
-
-    if command_service.is_command(stripped):
-        dispatch_res = command_service.dispatch(stripped, args)
-        if dispatch_res.should_exit:
-            return 0
-        if dispatch_res.should_skip_model:
-            return dispatch_res.exit_code
-        if dispatch_res.enriched_prompt:
-            prompt_to_send, attached_images = parse_interactive_image_input(dispatch_res.enriched_prompt)
-            if attached_images:
-                return send_chat_request(args, user_input=prompt_to_send, images=attached_images)
-            else:
-                return send_chat_request(args, user_input=dispatch_res.enriched_prompt)
-        if dispatch_res.handled:
-            return dispatch_res.exit_code
-
-    # Entrada normal del usuario
-    prompt, attached_images = parse_interactive_image_input(req)
-    if attached_images:
-        return send_chat_request(args, user_input=prompt, images=attached_images)
-    else:
-        return send_chat_request(args, user_input=req)
+            return send_chat_request(args, user_input=req)
+    finally:
+        env_manager.set_current(prev_env)
 
 
 def handle_interactive_chat_turn(req: str, args):

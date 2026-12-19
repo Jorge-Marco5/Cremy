@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Any, Dict
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolExecutionError, _active_tool_env
 
 
 class ReadFileTool(BaseTool):
@@ -14,7 +14,12 @@ class ReadFileTool(BaseTool):
         "properties": {
             "file_path": {
                 "type": "string",
-                "description": "Ruta relativa o absoluta del archivo a leer."
+                "description": "Ruta relativa dentro del entorno elegido ('workspace' o 'project')."
+            },
+            "scope": {
+                "type": "string",
+                "enum": ["workspace", "project"],
+                "description": "Entorno donde buscar el archivo ('workspace' para archivos de la conversación, 'project' para el proyecto del usuario)."
             },
             "max_lines": {
                 "type": "integer",
@@ -27,19 +32,39 @@ class ReadFileTool(BaseTool):
     enabled_by_default = False
 
     def execute(self, **kwargs) -> Dict[str, Any]:
-        file_path_str = kwargs.get("file_path", "").strip()
+        file_path_str = str(kwargs.get("file_path", "")).strip()
+        scope = kwargs.get("scope")
         max_lines = kwargs.get("max_lines") or 200
 
         if not file_path_str:
             raise ValueError("Debes proporcionar una ruta de archivo válida.")
 
-        target_path = Path(file_path_str).expanduser().resolve()
+        from core.environment import env_manager
 
-        if not target_path.exists():
-            raise FileNotFoundError(f"El archivo '{file_path_str}' no existe.")
+        explicit_env = _active_tool_env.get()
+        has_env = explicit_env is not None or env_manager.has_active_environment()
+        resolved_scope = None
+
+        if scope is not None or has_env:
+            env = self.get_env()
+            resolved_scope = str(scope).strip().lower() if scope else ("project" if env.project_dir else "workspace")
+            target_path = env.resolve_path(resolved_scope, file_path_str, allow_missing=False)
+            max_bytes = env.rules.max_file_size_bytes
+        else:
+            from core.environment import EnvironmentRules
+            target_path = Path(file_path_str).expanduser().resolve()
+            if not target_path.exists():
+                raise FileNotFoundError(f"El archivo '{file_path_str}' no existe.")
+            max_bytes = EnvironmentRules.from_config().max_file_size_bytes
 
         if not target_path.is_file():
             raise ValueError(f"'{file_path_str}' no es un archivo regular.")
+
+        file_size = target_path.stat().st_size
+        if file_size > max_bytes:
+            raise ToolExecutionError(
+                f"El archivo '{file_path_str}' excede el límite máximo permitido ({max_bytes} bytes)."
+            )
 
         lines = []
         truncated = False
@@ -50,9 +75,12 @@ class ReadFileTool(BaseTool):
                     break
                 lines.append(line)
 
-        return {
+        result: Dict[str, Any] = {
             "file_path": str(target_path),
             "lines_read": len(lines),
             "truncated": truncated,
             "content": "".join(lines)
         }
+        if resolved_scope:
+            result["scope"] = resolved_scope
+        return result
