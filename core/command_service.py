@@ -39,6 +39,8 @@ class CommandService:
     SESSION_COMMANDS = {
         "help": "Muestra la guía de comandos slash y herramientas disponibles.",
         "tools": "Muestra el estado detallado de las herramientas del sistema.",
+        "env": "Muestra el estado de los entornos activos (workspace, project y sandbox).",
+        "project": "Vincula o desvincula un proyecto del usuario (/project <ruta> o /project off).",
         "clear": "Limpia el contexto de la conversación en memoria.",
         "model": "Muestra o cambia temporalmente el modelo activo en la sesión.",
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
@@ -216,7 +218,15 @@ class CommandService:
             print(f"{C_TOOL}[Ejecutando herramienta manual: {tool.name}]{C_RESET}")
 
         # 4. Ejecutar la herramienta
-        exec_res = registry.execute_tool(tool.name, args_dict, tools_config=tools_cfg, confirmed=confirmed)
+        from core.environment import env_manager
+        active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+        exec_res = registry.execute_tool(
+            tool.name,
+            args_dict,
+            tools_config=tools_cfg,
+            confirmed=confirmed,
+            env=active_env,
+        )
         is_err = not exec_res.get("success", False)
         res_display = exec_res.get("result") if not is_err else exec_res.get("error")
         render_tool_result(tool.name, res_display, is_error=is_err)
@@ -346,6 +356,50 @@ class CommandService:
             from core.core_service import show_tools
             show_tools(args)
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "env":
+            from core.core_service import show_env
+            show_env(args)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "project":
+            from core.environment import env_manager
+            from persistence.db import DataService
+
+            target_path = args_str.strip()
+            env = env_manager.get_current()
+            conv_uuid = getattr(args, "uuid", None)
+
+            if not target_path:
+                if env.project_dir:
+                    print(f"\n{C_INFO}Proyecto vinculado actualmente: {C_SUCCESS}{env.project_dir}{C_RESET}")
+                else:
+                    print(f"\n{C_WARNING}No hay ningún proyecto vinculado a esta sesión.{C_RESET}")
+                print(f"{C_MUTED}Uso: /project <ruta> para vincular o /project off para desvincular.{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+            if target_path.lower() in ("off", "none", "clear", "--clear"):
+                env.unbind_project()
+                if conv_uuid:
+                    DataService().update_project_path(conv_uuid, None)
+                print(f"\n{C_SUCCESS}Proyecto desvinculado. Solo permanece activo el workspace.{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+            try:
+                bound = env.bind_project(target_path)
+                if conv_uuid:
+                    DataService().update_project_path(conv_uuid, str(bound))
+                print(f"\n{C_SUCCESS}Proyecto vinculado exitosamente: {C_INFO}{bound}{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+            except Exception as err:
+                print(f"\n{C_ERROR}Error al vincular proyecto: {err}{C_RESET}\n")
+                return CommandDispatchResult(
+                    is_command=True,
+                    handled=True,
+                    should_skip_model=True,
+                    exit_code=1,
+                    error_message=str(err),
+                )
         
         if cmd == "clear":
             clear_context()

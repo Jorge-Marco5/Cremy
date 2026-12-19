@@ -23,10 +23,18 @@ def clear_context():
 
 def _build_messages_payload(messages_list, supports_vision):
     """Construye el payload de mensajes formateado para la API de Ollama."""
+    from core.environment import env_manager
+
     sys_prompt = get_config("system_prompt")
-    messages_payload = []
+    sys_parts = []
     if sys_prompt and str(sys_prompt).strip():
-        messages_payload.append({"role": "system", "content": str(sys_prompt)})
+        sys_parts.append(str(sys_prompt).strip())
+    if env_manager.has_active_environment():
+        sys_parts.append(env_manager.get_current().to_system_prompt_block())
+
+    messages_payload = []
+    if sys_parts:
+        messages_payload.append({"role": "system", "content": "\n\n".join(sys_parts)})
 
     for msg in messages_list:
         msg_dict = {"role": msg["role"], "content": msg.get("content", "")}
@@ -232,7 +240,15 @@ def send_chat_request(args, user_input=None, images=None):
                             confirmed = True
                             print(f"{C_TOOL}[Ejecutando herramienta: {t_name}]{C_RESET}")
 
-                        exec_res = registry.execute_tool(t_name, args_dict, tools_config=tools_cfg, confirmed=confirmed)
+                        from core.environment import env_manager
+                        active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+                        exec_res = registry.execute_tool(
+                            t_name,
+                            args_dict,
+                            tools_config=tools_cfg,
+                            confirmed=confirmed,
+                            env=active_env,
+                        )
                         is_err = not exec_res.get("success", False)
                         res_display = exec_res.get("result") if not is_err else exec_res.get("error")
                         render_tool_result(t_name, res_display, is_error=is_err)

@@ -7,14 +7,19 @@ from core.core_service import (
     change_models, change_host, system_prompt, show_usage,
     show_options, set_option, reset_options, think_handler,
     show_tools, enable_tool, disable_tool, set_tool_confirmation,
-    toggle_tools_handler, render_banner
+    toggle_tools_handler, render_banner, show_env
 )
+from core.paths import ensure_app_dirs, migrate_legacy_files
 from utils.helpers import file_path
+
+ensure_app_dirs()
+migrate_legacy_files()
 
 try:
     from extensions import init_tools
     init_tools()
-except ImportError:
+except Exception as e:
+    print(e)
     pass
 
 default_data = {
@@ -49,16 +54,19 @@ def main():
 
         parser_question = subparsers.add_parser("req", help="Realizar consulta rapida a un modelo de IA local")
         parser_question.add_argument("-m", "--model", help="Nombre del modelo", nargs='?')
+        parser_question.add_argument("-p", "--project", help="Ruta del proyecto del usuario para vincular temporalmente")
         add_options_arguments(parser_question)
         parser_question.set_defaults(func=instant_req)
 
         parser_init_chat = subparsers.add_parser("chat", help="Iniciar un nuevo chat")
         parser_init_chat.add_argument("-m", "--model", help="Nombre del modelo", nargs='?')
+        parser_init_chat.add_argument("-p", "--project", help="Ruta del proyecto del usuario para vincular a la conversación")
         add_options_arguments(parser_init_chat)
         parser_init_chat.set_defaults(func=chat)
 
         parser_continue_chat = subparsers.add_parser("resume", help="Busca y continua un chat anterior")
         parser_continue_chat.add_argument("-m", "--model", help="Nombre del modelo")
+        parser_continue_chat.add_argument("-p", "--project", help="Ruta del proyecto del usuario (sobreescribe el proyecto vinculado)")
         add_options_arguments(parser_continue_chat)
         parser_continue_chat.set_defaults(func=continue_chat)
 
@@ -115,6 +123,9 @@ def main():
 
         parser_toggle_tools = subparsers.add_parser("toggle_tools", help="Activar o desactivar el uso de herramientas globalmente")
         parser_toggle_tools.set_defaults(func=toggle_tools_handler)
+
+        parser_env = subparsers.add_parser("env", help="Mostrar rutas globales de Cremy y configuración de entornos")
+        parser_env.set_defaults(func=show_env)
 
         args = parser.parse_args()
 

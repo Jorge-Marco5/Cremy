@@ -15,6 +15,8 @@ from prompt_toolkit.shortcuts import CompleteStyle
 from utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from utils.format_time import format_duration
 from core.chat_service import send_chat_request, clear_context, context
+from core.environment import EnvironmentRules, env_manager
+from core.paths import get_app_paths_summary
 from gui.render import render_message
 from persistence.db import DataService
 from gui.render import render_conversation, render_banner
@@ -57,6 +59,12 @@ def instant_req(args):
         return 1
 
     args.uuid = None
+    project_arg = getattr(args, "project", None)
+    try:
+        env_manager.start_ephemeral_env(project_path=project_arg)
+    except Exception as env_err:
+        print(f"\n{C_ERROR}Error al vincular proyecto: {env_err}{C_RESET}")
+        return 1
 
     stripped = req.strip()
     if not stripped:
@@ -160,6 +168,17 @@ def chat(args):
     # Limpiar el contexto en memoria para una nueva conversación
     clear_context()
 
+    # Validar proyecto si fue pasado por CLI antes de crear la conversación
+    project_arg = getattr(args, "project", None)
+    validated_project_path = None
+    if project_arg:
+        from pathlib import Path
+        candidate = Path(project_arg).expanduser().resolve()
+        if not candidate.exists() or not candidate.is_dir():
+            print(f"\n{C_ERROR}Error: La ruta de proyecto '{project_arg}' no existe o no es un directorio.{C_RESET}")
+            return 1
+        validated_project_path = str(candidate)
+
     initial_input = args.text
     initial_prompt = initial_input
 
@@ -176,8 +195,12 @@ def chat(args):
     if initial_prompt:
         name = " ".join(args.text.split()[:5])
         model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
-        args.uuid = dataservice.create_conversation(name, model=model_to_bind)
+        args.uuid = dataservice.create_conversation(name, model=model_to_bind, project_path=validated_project_path)
+        env = env_manager.start_conversation_env(args.uuid, project_path=validated_project_path)
         print(f'\nNew Chat - {args.uuid}')
+        print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+        if env.project_dir:
+            print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
         prompt, attached_images = parse_interactive_image_input(initial_prompt)
         if attached_images:
             exit_code = send_chat_request(args, user_input=prompt, images=attached_images)
@@ -186,8 +209,12 @@ def chat(args):
     else:
         name = "Nuevo Chat"
         model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
-        args.uuid = dataservice.create_conversation(name, model=model_to_bind)
+        args.uuid = dataservice.create_conversation(name, model=model_to_bind, project_path=validated_project_path)
+        env = env_manager.start_conversation_env(args.uuid, project_path=validated_project_path)
         print(f'\nNew Chat - {args.uuid}')
+        print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+        if env.project_dir:
+            print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
         exit_code = 0
 
     while exit_code == 0:
@@ -211,9 +238,24 @@ def continue_chat(args):
     # Asignar el UUID a los argumentos para que send_chat_request lo use
     args.uuid = uuid
 
-    # Detectar el modelo asociado a la conversación
+    # Detectar el modelo y proyecto asociados a la conversación
     conv_data = dataservice.show_one(str(uuid))
     bound_model = conv_data[3] if conv_data and len(conv_data) > 3 else None
+    bound_project = conv_data[4] if conv_data and len(conv_data) > 4 else None
+
+    project_override = getattr(args, "project", None)
+    effective_project = project_override or bound_project
+    try:
+        env = env_manager.start_conversation_env(str(uuid), project_path=effective_project)
+        if project_override and env.project_dir:
+            dataservice.update_project_path(str(uuid), str(env.project_dir))
+    except Exception as env_err:
+        print(f"{C_WARNING}Advertencia al restaurar proyecto '{effective_project}': {env_err}{C_RESET}")
+        env = env_manager.start_conversation_env(str(uuid), project_path=None)
+
+    print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+    if env.project_dir:
+        print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
 
     if not getattr(args, 'model', None):
         if bound_model:
@@ -277,7 +319,70 @@ def delete_chat(args):
     
     delete = dataservice.delete(uuid)
     if delete:
+        rules = EnvironmentRules.from_config()
+        if rules.workspace_auto_cleanup_on_delete:
+            removed_ws = env_manager.delete_conversation_workspace(uuid)
+            if removed_ws:
+                print(f"{C_MUTED}Workspace de la conversación eliminado.{C_RESET}")
         print(f"\n{C_SUCCESS}Conversación eliminada exitosamente.{C_RESET}") 
+    return 0
+
+
+def show_env(args=None):
+    """Muestra las rutas globales de Cremy, reglas configuradas y entorno activo."""
+    paths = get_app_paths_summary()
+    rules = EnvironmentRules.from_config()
+
+    table_paths = Table(
+        title=f"[bold {CatppuccinMocha.MAUVE}]Rutas Globales de Cremy (PlatformDirs)[/bold {CatppuccinMocha.MAUVE}]",
+        header_style=f"bold {CatppuccinMocha.BLUE}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_paths.add_column("Recurso", style=f"bold {CatppuccinMocha.TEAL}", min_width=18)
+    table_paths.add_column("Ruta", justify="left")
+    table_paths.add_row("Configuración", paths["config_file"])
+    table_paths.add_row("Base de datos", paths["database_file"])
+    table_paths.add_row("Workspaces", paths["workspaces_dir"])
+    table_paths.add_row("Caché efímero", paths["ephemeral_dir"])
+
+    table_rules = Table(
+        title=f"[bold {CatppuccinMocha.MAUVE}]Reglas Globales de Entornos[/bold {CatppuccinMocha.MAUVE}]",
+        header_style=f"bold {CatppuccinMocha.YELLOW}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_rules.add_column("Regla", style=f"bold {CatppuccinMocha.PEACH}", min_width=26)
+    table_rules.add_column("Valor", justify="left")
+    table_rules.add_row("Auto-limpiar workspace", "Sí" if rules.workspace_auto_cleanup_on_delete else "No")
+    table_rules.add_row("Tamaño máx. archivo", format_bytes(rules.max_file_size_bytes))
+    table_rules.add_row("Patrones bloqueados (project)", ", ".join(rules.blocked_project_patterns))
+    table_rules.add_row("Sandbox red permitida", "Sí" if rules.sandbox.allow_network else "No (--unshare-net)")
+    table_rules.add_row("Sandbox timeout", f"{rules.sandbox.default_timeout}s (máx {rules.sandbox.max_timeout}s)")
+
+    console.print()
+    console.print(table_paths)
+    console.print()
+    console.print(table_rules)
+
+    if env_manager.has_active_environment():
+        active = env_manager.get_current()
+        table_active = Table(
+            title=f"[bold {CatppuccinMocha.GREEN}]Entorno Activo de la Sesión[/bold {CatppuccinMocha.GREEN}]",
+            header_style=f"bold {CatppuccinMocha.GREEN}",
+            border_style=CatppuccinMocha.SURFACE1,
+            show_lines=False,
+        )
+        table_active.add_column("Entorno", style=f"bold {CatppuccinMocha.TEAL}", min_width=18)
+        table_active.add_column("Estado / Ruta", justify="left")
+        ws_label = f"{active.workspace_dir} ({'efímero' if active.ephemeral else 'conversación'})"
+        proj_label = str(active.project_dir) if active.project_dir else f"[{CatppuccinMocha.OVERLAY0}]No vinculado (usa /project <ruta>)[/]"
+        table_active.add_row("workspace", ws_label)
+        table_active.add_row("project", proj_label)
+        console.print()
+        console.print(table_active)
+
+    console.print()
     return 0
 
 def select_conversation():
