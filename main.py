@@ -19,7 +19,7 @@ try:
     from extensions import init_tools
     init_tools()
 except Exception as e:
-    print(e)
+    #print(e)
     pass
 
 default_data = {
