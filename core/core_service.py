@@ -21,6 +21,7 @@ from gui.render import render_message
 from persistence.db import DataService
 from gui.render import render_conversation, render_banner
 from core.command_service import command_service
+from core.vault import set_secret
 from tools.registry import registry
 from gui.theme import (
     CatppuccinMocha,
@@ -773,16 +774,20 @@ def toggle_tools_handler(args):
     return 0
 
 
-def tavily_config(args):
-    """Configuracion del numero maximo de iteraciones en llamadas a tools"""
+def web_config(args):
+    """Configuración segura de credenciales para búsqueda y extracción web (Tavily)."""
     try:
         if not getattr(args, "auth", None):
-            value = questionary.password("Ingresa tu API_KEY de tavily").ask()
-            write_config("tavily_api_key", value)
-        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nCredenciales configuradas.{Style.RESET_ALL}")
+            value = questionary.password("Ingresa tu API_KEY de Tavily:").ask()
+            if not value or not value.strip():
+                print(f"{C_WARNING}{Style.BRIGHT}\nOperación cancelada: no se ingresó ninguna clave.{Style.RESET_ALL}")
+                return 1
+            backend = set_secret("TAVILY_API_KEY", value)
+            backend_label = "llavero del sistema" if backend == "keyring" else "archivo local de secretos (.env)"
+            print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nCredenciales guardadas en {backend_label}.{Style.RESET_ALL}")
         return 0
     except Exception as e:
-        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar el maximo de iteraciones: {e}{Style.RESET_ALL}")
+        print(f"{C_ERROR}{Style.BRIGHT}Error al guardar las credenciales: {e}{Style.RESET_ALL}")
         return 1
 
 def max_iterations(args):

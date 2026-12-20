@@ -10,6 +10,7 @@ requires-python = ">=3.10"
 dependencies = [
     "colorama==0.4.6",
     "halo==0.0.31",
+    "keyring>=25.7.0",
     "log-symbols==0.0.14",
     "markdown-it-py==4.2.0",
     "mdurl==0.1.2",

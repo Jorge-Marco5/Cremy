@@ -14,6 +14,7 @@ _dirs = PlatformDirs(appname=APP_NAME, appauthor=False)
 
 # --- RUTAS GLOBALES DE LA APLICACIÓN (XDG / PlatformDirs) ---
 CONFIG_DIR = Path(_dirs.user_config_dir)
+SECRET_DIR = Path(CONFIG_DIR, 'secrets')
 DATA_DIR = Path(_dirs.user_data_dir)
 CACHE_DIR = Path(_dirs.user_cache_dir)
 
@@ -25,7 +26,7 @@ EPHEMERAL_DIR = CACHE_DIR / "ephemeral"
 
 def ensure_app_dirs() -> None:
     """Crea la estructura de directorios globales de Cremy si no existe."""
-    for directory in (CONFIG_DIR, DATA_DIR, WORKSPACES_DIR, CACHE_DIR, EPHEMERAL_DIR):
+    for directory in (CONFIG_DIR, SECRET_DIR, DATA_DIR, WORKSPACES_DIR, CACHE_DIR, EPHEMERAL_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 

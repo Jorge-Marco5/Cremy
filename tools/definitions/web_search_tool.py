@@ -1,23 +1,22 @@
 import json
-import os
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List
 
 from tools.base import BaseTool, ToolExecutionError
 from utils.helpers import get_config
-
+from core.vault import get_secret
 
 def resolve_tavily_api_key() -> str:
-    """Resuelve la API key de Tavily desde variables de entorno o config.json global."""
+    """Resuelve la API key de Tavily desde el vault (env/llavero/.env) o config.json global."""
     api_key = (
-        os.getenv("TAVILY_API_KEY")
+        get_secret("TAVILY_API_KEY")
         or get_config("tavily_api_key")
     )
     if not api_key or not str(api_key).strip():
         raise ToolExecutionError(
-            "No se encontró la clave de API de Tavily. Configura la variable de entorno "
-            "'TAVILY_API_KEY' o agrega 'tavily_api_key' en ~/.config/cremy/config.json."
+            "No se encontró la clave de API de Tavily. Ejecuta 'cremy web_config' "
+            "o configura la variable de entorno 'TAVILY_API_KEY'."
         )
     return str(api_key).strip()
 
