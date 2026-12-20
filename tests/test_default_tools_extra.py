@@ -164,13 +164,13 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         self.assertIn("shell:", prompt_block)
 
     def test_tavily_api_key_resolution_priority(self):
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "key-new", "TAVIRY_API_KEY": "key-old"}, clear=False):
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "key-new", "TAVILY_API_KEY": "key-old"}, clear=False):
             self.assertEqual(resolve_tavily_api_key(), "key-new")
 
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVIRY_API_KEY": "key-legacy"}, clear=False):
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVILY_API_KEY": "key-legacy"}, clear=False):
             self.assertEqual(resolve_tavily_api_key(), "key-legacy")
 
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVIRY_API_KEY": ""}, clear=False), \
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVILY_API_KEY": ""}, clear=False), \
              patch("tools.definitions.web_search_tool.get_config", return_value="key-cfg"):
             self.assertEqual(resolve_tavily_api_key(), "key-cfg")
 
@@ -178,7 +178,7 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         tool = WebSearchTool()
 
         # Sin API key
-        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVIRY_API_KEY": ""}, clear=False), \
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "", "TAVILY_API_KEY": ""}, clear=False), \
              patch("tools.definitions.web_search_tool.get_config", return_value=None):
             res_no_key = tool.run(query="python")
             self.assertFalse(res_no_key["success"])
