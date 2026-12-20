@@ -129,7 +129,7 @@ Cremy/
 | **Extraccion web** | `web_extraction` | Requerida | Activada | Usa la API de Tavily Extract para extraer contenido limpio en markdown o texto plano listo para que el LLM pueda leer, puede extraer desde una URL hasta un lote de 20 |
 
 
-> IMPORTANTE! Para el uso de funciones de busqueda web 'web_search' y extraccion web 'web_extraction' es necesario contar con una API KEY en la plataforma [Tavily](https://app.tavily.com/) y configurarla en el agente usando el comando *tavily_config*
+> IMPORTANTE! Para el uso de funciones de busqueda web 'web_search' y extraccion web 'web_extraction' es necesario contar con una API KEY en la plataforma [Tavily](https://app.tavily.com/) y configurarla en el agente usando el comando *web_config*
 ---
 
 ## Gestión y Comandos CLI
