@@ -21,12 +21,13 @@ CACHE_DIR = Path(_dirs.user_cache_dir)
 CONFIG_FILE = CONFIG_DIR / "config.json"
 DB_FILE = DATA_DIR / "database.db"
 WORKSPACES_DIR = DATA_DIR / "workspaces"
+CUSTOM_TOOLS_DIR = DATA_DIR / "tools"
 EPHEMERAL_DIR = CACHE_DIR / "ephemeral"
 
 
 def ensure_app_dirs() -> None:
     """Crea la estructura de directorios globales de Cremy si no existe."""
-    for directory in (CONFIG_DIR, SECRET_DIR, DATA_DIR, WORKSPACES_DIR, CACHE_DIR, EPHEMERAL_DIR):
+    for directory in (CONFIG_DIR, SECRET_DIR, DATA_DIR, WORKSPACES_DIR, CUSTOM_TOOLS_DIR, CACHE_DIR, EPHEMERAL_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 
@@ -62,6 +63,7 @@ def get_app_paths_summary() -> Dict[str, str]:
         "data_dir": str(DATA_DIR),
         "database_file": str(DB_FILE),
         "workspaces_dir": str(WORKSPACES_DIR),
+        "custom_tools_dir": str(CUSTOM_TOOLS_DIR),
         "cache_dir": str(CACHE_DIR),
         "ephemeral_dir": str(EPHEMERAL_DIR),
     }

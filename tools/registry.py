@@ -34,11 +34,30 @@ class ToolRegistry:
         self.register(WebSearchTool())
         self.register(WebExtractionTool())
 
-    def register(self, tool: BaseTool):
-        """Registra una instancia de herramienta en el registro."""
-        if not tool.name:
+    def register(self, tool: BaseTool, allow_override: bool = True):
+        """Registra una instancia de herramienta en el registro.
+
+        Si allow_override es False, rechaza nombres vacíos, con espacios o que colisionen
+        (insensible a mayúsculas/minúsculas) con cualquier herramienta ya registrada.
+        """
+        raw_name = getattr(tool, "name", "")
+        if not isinstance(raw_name, str) or not raw_name.strip():
             raise ValueError("La herramienta debe tener un nombre definido.")
-        self._tools[tool.name] = tool
+        clean_name = raw_name.strip()
+        if any(ch.isspace() for ch in clean_name):
+            raise ValueError(f"El nombre de herramienta '{clean_name}' no puede contener espacios.")
+
+        if not allow_override:
+            lower_target = clean_name.lower()
+            for existing_name in self._tools.keys():
+                if existing_name.lower() == lower_target:
+                    raise ValueError(
+                        f"La herramienta '{clean_name}' ya está registrada ('{existing_name}') "
+                        "y no puede sobrescribirse."
+                    )
+
+        tool.name = clean_name
+        self._tools[clean_name] = tool
 
     def get_tool(self, name: str) -> Optional[BaseTool]:
         """Obtiene una herramienta por su nombre."""
