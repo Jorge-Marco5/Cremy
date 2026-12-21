@@ -1,6 +1,8 @@
 # Sistema de Herramientas (Tools / Function Calling) en Cremy
 
-Este documento describe la arquitectura, el flujo de ejecución, la configuración y el proceso de creación de nuevas herramientas (**Tools**) en **Cremy**.
+Este documento describe la arquitectura, el flujo de ejecución, el manejo de errores, la configuración y el proceso de creación de herramientas (**Tools**) integradas y personalizadas en **Cremy**.
+
+> Para conocer en detalle los entornos de trabajo (`workspace`, `project`, `sandbox`) y las rutas globales (`PlatformDirs`), consulta [Entornos y Rutas Globales](./environments.md).
 
 ---
 
@@ -11,24 +13,26 @@ Este documento describe la arquitectura, el flujo de ejecución, la configuraci�
 3. [Estructura del Proyecto y Responsabilidades](#estructura-del-proyecto-y-responsabilidades)
 4. [Herramientas Integradas por Defecto](#herramientas-integradas-por-defecto)
 5. [Gestión y Comandos CLI](#gestión-y-comandos-cli)
-6. [Confirmación del Usuario y Seguridad](#confirmación-del-usuario-y-seguridad)
-7. [Persistencia en Base de Datos](#persistencia-en-base-de-datos)
-8. [Guía: Cómo Crear una Nueva Herramienta](#guía-cómo-crear-una-nueva-herramienta)
+6. [Comandos Slash (`/command`) en el Prompt](#comandos-slash-command-en-el-prompt)
+7. [Validación en Tiempo de Ejecución, Seguridad y Manejo de Errores](#validación-en-tiempo-de-ejecución-seguridad-y-manejo-de-errores)
+8. [Persistencia en Base de Datos](#persistencia-en-base-de-datos)
+9. [Cargador de Custom Tools en `DATA_DIR`](#cargador-de-custom-tools-en-data_dir)
+10. [Guía: Cómo Crear una Nueva Herramienta](#guía-cómo-crear-una-nueva-herramienta)
 
 ---
 
 ## Introducción
 
-El sistema de herramientas (**Function Calling**) permite que los modelos de lenguaje compatibles ejecutados en Ollama (como `qwen2.5`, `qwen3.5`, `llama3.1`, `llama3.2`, `mistral`, etc.) puedan solicitar la ejecución de funciones locales de Python para obtener información en tiempo real del sistema, realizar cálculos precisos o ejecutar acciones en el entorno.
+El sistema de herramientas (**Function Calling**) permite que los modelos de lenguaje compatibles ejecutados en Ollama (como `qwen2.5`, `qwen3.5`, `llama3.1`, `llama3.2`, `mistral`, etc.) puedan solicitar la ejecución de funciones locales de Python para consultar información en tiempo real, operar sobre archivos dentro de entornos seguros, realizar búsquedas web o ejecutar comandos de terminal.
 
-### Características Principales:
-- **Esquema Estándar OpenAPI/JSON Schema**: Compatible de forma nativa con la API `/api/chat` de Ollama.
-- **Arquitectura Modular Aislada**: Cada herramienta se define en su propio archivo dentro de `tools/definitions/`.
-- **Soporte Síncrono y Asíncrono**: Las herramientas pueden implementarse con `def execute` o con `async def execute` (`asyncio`).
-- **Control On/Off Granular y Global**: Habilita o deshabilita herramientas individualmente o a nivel de todo el sistema.
-- **Confirmación Interactiva de Seguridad**: Previene la ejecución de comandos sensibles sin la aprobación explícita del usuario (`[s/n]`).
-- **Bucle ReAct con Límite de Iteraciones**: Ejecución encadenada de hasta 5 iteraciones consecutivas para evitar bucles infinitos.
-- **Historial y Persistencia**: Guarda llamadas y respuestas de herramientas en SQLite (`database.db`) para reanudación con `resume`.
+### Características Principales
+- **Esquema Estándar OpenAPI/JSON Schema**: compatible de forma nativa con la API `/api/chat` de Ollama.
+- **Core 100% Ligero (stdlib)**: todas las herramientas integradas funcionan sobre la biblioteca estándar de Python para facilitar la instalación en Linux, Windows, macOS y Android/Termux.
+- **Integración con Entornos y Vault**: las herramientas acceden de forma segura a `workspace`/`project`/`sandbox` vía `self.get_env()` y a credenciales vía `core/vault.py` (`keyring` con respaldo en `.env`).
+- **Soporte Síncrono y Asíncrono**: implementa `def execute` o `async def execute` (`asyncio`).
+- **Manejo de Errores Resiliente**: toda excepción dentro de una tool se convierte en JSON seguro (`{"success": false, "error": "...", "error_type": "..."}`) y se devuelve al agente sin abortar la conversación.
+- **Cargador Automático de Custom Tools**: descubre herramientas de usuario desde `~/.local/share/cremy/tools/` (Nivel 1 `.py` en proceso y Nivel 2 `tool.json` aislado por subproceso) sin permitir sobrescribir nombres existentes.
+- **Control On/Off y Confirmación Interactiva**: habilitación global/individual, confirmación `[s/n]` y límite configurable de iteraciones (`max_iterations`).
 
 ---
 
@@ -41,14 +45,14 @@ sequenceDiagram
     autonumber
     actor Usuario
     participant CLI as Cremy (chat_service)
-    participant Registry as ToolRegistry & Config
+    participant Registry as ToolRegistry & Env
     participant Ollama as Servidor Ollama (/api/chat)
     participant Tool as Instancia de BaseTool
     participant DB as Base de Datos (SQLite)
 
-    Usuario->>CLI: Envía mensaje (ej: "¿Qué fecha es hoy y cuánto es 25 * 4?")
-    CLI->>Registry: Obtiene herramientas activas (enabled=True)
-    CLI->>Ollama: POST /api/chat con mensajes + schemas de herramientas
+    Usuario->>CLI: Envía mensaje (ej: "Lee plan.md en workspace y resume")
+    CLI->>Registry: Obtiene herramientas activas (enabled=True) + contexto de entornos
+    CLI->>Ollama: POST /api/chat con mensajes + system prompt de entornos + schemas
 
     alt El modelo genera respuesta de texto directa
         Ollama-->>CLI: Mensaje de texto final
@@ -56,24 +60,24 @@ sequenceDiagram
     else El modelo solicita una o más herramientas (tool_calls)
         Ollama-->>CLI: Mensaje con lista de tool_calls
         CLI->>DB: Guarda mensaje del asistente con tool_calls
-        
-        loop Para cada tool_call (Tope máx: 5 iteraciones)
-            CLI->>Registry: Verifica si requiere confirmación (require_confirmation)
+
+        loop Para cada tool_call (hasta max_iterations)
+            CLI->>Registry: Valida argumentos JSON, estado y confirmación
             alt Requiere confirmación previa
-                CLI->>Usuario: Muestra tarjeta Rich con argumentos y solicita confirmación [s/n]
+                CLI->>Usuario: Muestra tarjeta Rich con argumentos y solicita [s/n]
                 alt Usuario responde "s"
-                    CLI->>Tool: Ejecuta tool.run(**kwargs)
-                    Tool-->>CLI: Retorna resultado {success: True, result: ...}
+                    CLI->>Tool: Ejecuta tool.run(_env=env, **kwargs)
+                    Tool-->>CLI: Retorna JSON serializable {success, result | error}
                 else Usuario responde "n"
-                    CLI-->>CLI: Genera resultado {success: False, error: "Ejecución denegada..."}
+                    CLI-->>CLI: Genera {success: false, error: "Ejecución denegada..."}
                 end
             else Auto-confirmada
-                CLI->>Tool: Ejecuta tool.run(**kwargs) automáticamente
-                Tool-->>CLI: Retorna resultado
+                CLI->>Tool: Ejecuta tool.run(_env=env, **kwargs)
+                Tool-->>CLI: Retorna JSON serializable {success, result | error}
             end
-            CLI->>Usuario: Muestra tarjeta del resultado en terminal
-            CLI->>DB: Guarda mensaje con role="tool" y el resultado
-            CLI->>CLI: Añade {"role": "tool", "content": ...} al contexto
+            CLI->>Usuario: Muestra tarjeta del resultado o error en terminal
+            CLI->>DB: Guarda mensaje con role="tool" y tool_name
+            CLI->>CLI: Añade {"role": "tool", "tool_name": ..., "content": ...} al contexto
         end
 
         CLI->>Ollama: POST /api/chat con historial actualizado
@@ -90,317 +94,301 @@ sequenceDiagram
 ```text
 Cremy/
 ├── tools/
-│   ├── __init__.py           # Exporta BaseTool, ToolRegistry y la instancia singleton registry
-│   ├── base.py               # Clase abstracta BaseTool (esquemas, wrappers y soporte async)
-│   ├── registry.py           # Catálogo central, filtros de estado y ejecutor de tools
-│   └── definitions/          # Definición de cada herramienta en su propio archivo .py
-│       ├── __init__.py       # Exporta las herramientas integradas
-│       ├── datetime_tool.py  # Herramienta get_current_datetime
-│       ├── calculator_tool.py# Herramienta calculator (AST seguro)
-│       ├── read_file_tool.py # Herramienta read_file
-│       └── bash_tool.py      # Herramienta execute_bash
+│   ├── __init__.py               # Exporta BaseTool, ToolRegistry y la instancia singleton registry
+│   ├── base.py                   # BaseTool, ToolExecutionError, inyección de entorno y sanitización JSON
+│   ├── registry.py               # Catálogo central, validación de unicidad y ejecutor de tools
+│   ├── loader.py                 # Descubrimiento y carga de custom tools (Nivel 1 y Nivel 2)
+│   ├── subprocess_tool.py        # Wrapper SubprocessTool para tools aisladas con tool.json
+│   └── definitions/              # Herramientas integradas por defecto (core, 100% stdlib)
+│       ├── __init__.py           # Exporta las 10 herramientas integradas
+│       ├── datetime_tool.py      # get_current_datetime
+│       ├── calculator_tool.py    # calculator (AST seguro)
+│       ├── list_files_tool.py    # list_files (workspace / project)
+│       ├── read_file_tool.py     # read_file (rangos de líneas y numeración)
+│       ├── write_file_tool.py    # write_file (creación/sobrescritura controlada)
+│       ├── edit_file_tool.py     # edit_file (reemplazo exacto de bloques)
+│       ├── delete_file_tool.py   # delete_file (solo archivos regulares)
+│       ├── bash_tool.py          # execute_bash (bwrap Linux / restricted Windows & Termux)
+│       ├── web_search_tool.py    # web_search (Tavily API vía urllib + Vault)
+│       └── web_extraction_tool.py# web_extraction (Tavily Extract vía urllib + Vault)
 ├── core/
-│   ├── chat_service.py       # Bucle ReAct, inyección de tools y resolución de llamadas
-│   └── core_service.py       # Handlers de comandos CLI (tools, enable_tool, etc.)
+│   ├── paths.py                  # Rutas globales PlatformDirs (CONFIG, SECRET, DATA, WORKSPACES, CUSTOM_TOOLS)
+│   ├── environment.py            # SessionEnvironment, EnvironmentRules y EnvironmentManager
+│   ├── vault.py                  # Gestión multiplataforma de secretos (keyring + fallback .env 0600)
+│   ├── chat_service.py           # Bucle ReAct, aislamiento de errores por tool e inyección de entornos
+│   ├── command_service.py        # Comandos slash (/tool, /env, /project, /help...)
+│   └── core_service.py           # Handlers CLI (tools, env, web_config, max_iterations...)
 ├── gui/
-│   ├── tools_view.py         # Tarjetas visuales Rich para solicitud de confirmación y resultados
-│   └── render.py             # Captura de tool_calls en streaming/no-streaming y render de historial
+│   ├── tools_view.py             # Tarjetas Rich para confirmación y resultados
+│   └── render.py                 # Captura de tool_calls en streaming/no-streaming y render de historial
 ├── persistence/
-│   └── db.py                 # Persistencia en SQLite (columna tool_calls y rol 'tool')
+│   └── db.py                     # Persistencia SQLite (conversations.project_path, messages.tool_calls/tool_name)
 └── utils/
-    └── helpers.py            # Lectura y persistencia de configuración en config.json
+    └── helpers.py                # Configuración global en ~/.config/cremy/config.json
 ```
 
 ---
 
 ## Herramientas Integradas por Defecto
 
-| Herramienta | Nombre Interno | Confirmación | Estado por Defecto | Descripción |
-| :--- | :--- | :---: | :---: | :--- |
-| **Fecha y Hora** | `get_current_datetime` | Automática | Activada | Obtiene la fecha, hora, día de la semana y formato ISO local. |
-| **Calculadora** | `calculator` | Automática | Activada | Evalúa operaciones matemáticas de forma segura mediante análisis sintáctico (`ast`), sin usar `eval()`. |
-| **Shell Bash** | `execute_bash` | Requerida | Desactivada | Ejecuta un comando de terminal dentro del entorno elegido ('workspace' o 'project'). En Linux PC usa aislamiento Bubblewrap (bwrap) por defecto; en Windows, macOS o Termux utiliza modo restringido al directorio objetivo con el intérprete nativo del sistema. |
-| **Listar archivos** | `list_files` | Requerida | Activada | Lista los archivos y subdirectorios dentro del entorno 'workspace' o 'project', respetando las reglas de seguridad configuradas. |
-| **Leer archivo** | `read_file` | Requerida | Activada | Lee el contenido de un archivo de texto en el sistema de archivos local. |
-| **Escribir archivo** | `write_file` | Requerida | Activada | Crea o sobrescribe un archivo de texto dentro del entorno 'workspace' (por defecto) o 'project'. Crea automáticamente los directorios padre si no existen. |
-| **Editar archivo** | `edit_file` | Requerida | Activada | Edita un archivo existente reemplazando un bloque de texto exacto por otro dentro del entorno 'workspace' o 'project'. |
-| **Borrar archivo** | `delete_file` | Requerida | Activada | Elimina un archivo regular dentro del entorno 'workspace' (por defecto) o 'project'. No elimina directorios para prevenir borrados recursivos accidentales. |
-| **Busqueda web** | `web_search` | Requerida | Activada | Usa la API de Tavily web search para la busqueda de informacion en la web, devuelve resultados filtrados y en fragmentos listos para que el modelo los lea. |
-| **Extraccion web** | `web_extraction` | Requerida | Activada | Usa la API de Tavily Extract para extraer contenido limpio en markdown o texto plano listo para que el LLM pueda leer, puede extraer desde una URL hasta un lote de 20 |
+| Herramienta | Nombre Interno | Alias | Confirmación | Estado por Defecto | Descripción |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **Fecha y Hora** | `get_current_datetime` | `/datetime`, `/time`, `/date`, `/fecha`, `/hora` | Automática | Activada | Obtiene la fecha, hora, día de la semana y formato ISO local. |
+| **Calculadora** | `calculator` | `/calc` | Automática | Activada | Evalúa operaciones matemáticas de forma segura mediante análisis sintáctico (`ast`), sin usar `eval()`. |
+| **Listar Archivos** | `list_files` | `/ls`, `/tree` | Automática | Activada | Lista archivos y subdirectorios en `workspace` o `project` respetando `max_depth`, `max_entries` y patrones bloqueados. |
+| **Leer Archivo** | `read_file` | `/read`, `/cat` | Automática | Activada | Lee archivos de texto en `workspace` o `project` con soporte de `start_line`, `max_lines` y numeración opcional (`include_line_numbers`). |
+| **Escribir Archivo** | `write_file` | `/write` | Requerida | Activada | Crea o sobrescribe un archivo UTF-8 en `workspace` (por defecto) o `project`. Exige `overwrite=true` si el archivo ya existe. |
+| **Editar Archivo** | `edit_file` | `/edit` | Requerida | Activada | Edita un archivo existente reemplazando un bloque exacto (`target_block` -> `replacement_block`), preservando saltos `\r\n` / `\n`. |
+| **Borrar Archivo** | `delete_file` | `/rm`, `/del` | Requerida | Activada | Elimina un archivo regular en `workspace` (por defecto) o `project`. Rechaza directorios para evitar borrados recursivos. |
+| **Terminal / Sandbox** | `execute_bash` | `/bash`, `/sh`, `/cmd`, `/exec`, `/sandbox` | Requerida | Desactivada | Ejecuta comandos sobre `target="workspace"` o `target="project"`. Usa Bubblewrap (`bwrap`) en Linux PC y modo `restricted` con shell nativa (`pwsh`/`powershell`/`cmd`/`bash`) en Windows y Termux. |
+| **Búsqueda Web** | `web_search` | `/search`, `/web` | Requerida | Activada | Consulta la API de Tavily Search devolviendo resultados filtrados y listos para el modelo. |
+| **Extracción Web** | `web_extraction` | `/extraction`, `/extract` | Requerida | Activada | Extrae contenido limpio en Markdown o texto de 1 hasta 20 URLs mediante Tavily Extract. |
 
+> [!IMPORTANT]
+> Para usar `web_search` y `web_extraction` necesitas una API Key de [Tavily](https://app.tavily.com/). Configúrala de forma segura ejecutando `python main.py web_config` (se guarda en el llavero del sistema o en `~/.config/cremy/secrets/.env` con permisos `0600`) o exportando la variable de entorno `TAVILY_API_KEY`.
 
-> IMPORTANTE! Para el uso de funciones de busqueda web 'web_search' y extraccion web 'web_extraction' es necesario contar con una API KEY en la plataforma [Tavily](https://app.tavily.com/) y configurarla en el agente usando el comando *web_config*
 ---
 
 ## Gestión y Comandos CLI
 
-Puedes administrar el comportamiento de las herramientas desde la terminal usando los siguientes subcomandos:
-
-### 1. Listar herramientas y estado actual
-Muestra una tabla con todas las herramientas registradas, si están activas o inactivas, y su política de confirmación:
+### 1. Listar herramientas, origen y advertencias de carga
+Muestra la tabla con todas las herramientas registradas, su **origen** (`core`, `custom`, `custom-isolated`), estado y política de confirmación. Si alguna custom tool falló al cargarse, muestra un panel de advertencias al final:
 ```bash
 python main.py tools
 ```
 
 ### 2. Activar o desactivar una herramienta específica
 ```bash
-# Desactivar una herramienta
 python main.py disable_tool -t execute_bash
-
-# Activar una herramienta
 python main.py enable_tool -t execute_bash
 ```
 
 ### 3. Configurar la política de confirmación
-Define si una herramienta se ejecutará automáticamente o solicitará aprobación previa en la terminal:
 ```bash
-# Exigir confirmación interactiva [s/n] antes de ejecutar la calculadora
 python main.py tool_confirm -t calculator -v true
-
-# Permitir que se ejecute automáticamente sin pausar
 python main.py tool_confirm -t calculator -v false
 ```
 
-### 4. Activar o desactivar las herramientas globalmente
-Permite deshabilitar el envío de herramientas a Ollama de forma instantánea sin perder la configuración individual:
+### 4. Conmutar herramientas globalmente
 ```bash
 python main.py toggle_tools
+```
+
+### 5. Configurar credenciales web (Vault) y límite de iteraciones
+```bash
+# Guardar TAVILY_API_KEY en el llavero del sistema (o fallback .env)
+python main.py web_config
+
+# Ajustar el máximo de iteraciones ReAct por turno
+python main.py max_iterations -v 8
+
+# Ver rutas globales (incluyendo Tools personalizadas) y reglas de entornos
+python main.py env
 ```
 
 ---
 
 ## Comandos Slash (`/command`) en el Prompt
 
-Además de la invocación automática por el modelo (Function Calling), Cremy permite **ejecutar herramientas manualmente** directamente desde el prompt en las consultas rápidas (`req`), chats nuevos (`chat`) y chats reanudados (`resume`).
+Además de la invocación automática por el modelo, Cremy permite **ejecutar herramientas manualmente** y controlar la sesión desde el prompt en `req`, `chat` y `resume`:
 
-### Sintaxis Soportada:
+### Sintaxis Soportada
 1. **Ejecución simple:**
    ```text
    /<comando_o_alias> <argumentos>
    ```
-   *Ejemplos:*
-   - `/calc 25 * 4 + 10`
-   - `/datetime`
-   - `/weather Madrid`
-   - `/bash git status`
-   - `/read_file README.md`
+   *Ejemplos:* `/calc 25 * 4 + 10`, `/datetime`, `/ls`, `/read README.md`, `/bash git status`
 
 2. **Ejecución con instrucción para el modelo (`--`):**
    ```text
    /<comando_o_alias> <argumentos> -- <instrucción para el modelo>
    ```
    *Ejemplos:*
-   - `/read_file README.md -- Resume los 3 puntos clave del proyecto`
-   - `/calc (1500 * 1.16) - 50 -- ¿Cuánto es el total y cuánto corresponde a impuestos?`
-   - `/weather Tokio -- ¿Qué ropa me recomiendas llevar para este clima?`
+   - `/read README.md -- Resume los 3 puntos clave del proyecto`
+   - `/calc (1500 * 1.16) - 50 -- ¿Cuánto corresponde a impuestos?`
+   - `/bash git status -- Explica qué cambios están pendientes`
 
 3. **Comandos de Control de Sesión:**
    - `/help`: Muestra la guía interactiva de comandos, alias y ejemplos.
    - `/tools`: Muestra la tabla de herramientas registradas y su estado.
+   - `/env`: Muestra las rutas globales, reglas activas y el estado de `workspace` y `project`.
+   - `/project <ruta>` / `/project off`: Vincula, cambia o desvincula el proyecto del usuario en la conversación actual.
    - `/clear`: Limpia el historial en memoria de la conversación activa.
    - `/model [nombre]`: Consulta o cambia temporalmente el modelo en el chat.
+   - `/image <ruta> [pregunta]` (`/img`): Adjunta una imagen para modelos con soporte de visión.
    - `/exit`: Termina la sesión interactiva.
-
-### Alias y Escalabilidad:
-Cada herramienta define sus propios alias en su clase (`aliases = [...]`) y su argumento primario (`primary_arg = "..."`). Al registrar cualquier herramienta nueva en `ToolRegistry`, queda disponible de inmediato como comando slash sin necesidad de modificar el código central de Cremy.
-
-Al ingresar el primer caracter en el input, abre un autocompletado con la lista completa de todas los comandos y herramientas del sistema listos para usar.
-
-### Ejemplo de uso
-```
-python main.py req ↩️
-
-Usuario: /read /ruta/del/archivo/README.md -- Explicame el contenido del README
-````
 
 ---
 
-## Validación en Tiempo de Ejecución y Seguridad
+## Validación en Tiempo de Ejecución, Seguridad y Manejo de Errores
 
-Cremy no solo filtra las herramientas al generar los esquemas enviados a Ollama, sino que valida estrictamente cada llamada en el **momento exacto de su ejecución** a través de `registry.execute_tool(...)`:
+### 4 Niveles de Validación en `registry.execute_tool(...)`
+1. **Sistema Global Habilitado**: si el sistema está apagado (`toggle_tools`), toda invocación se bloquea.
+2. **Existencia en el Registro**: comprueba que la herramienta exista en el catálogo.
+3. **Habilitación Individual**: rechaza herramientas desactivadas (`disable_tool`) aunque el modelo intente invocarlas.
+4. **Confirmación y Argumentos**: valida que `arguments` sea un objeto JSON (`dict`) y que se haya autorizado la confirmación (`[s/n]`) cuando corresponda.
 
-### 4 Niveles de Validación en Ejecución:
-1. **Sistema Global Habilitado**: Si el sistema de herramientas fue desactivado globalmente (`toggle_tools`), cualquier invocación es abortada de inmediato.
-2. **Existencia en el Registro**: Se comprueba que la herramienta solicitada realmente exista en el catálogo de herramientas registradas.
-3. **Habilitación Individual**: Si la herramienta fue desactivada (`disable_tool`), la llamada se rechaza en seco incluso si el modelo intentara invocarla directamente por su nombre.
-4. **Cumplimiento de la Política de Confirmación**: Si la herramienta requiere confirmación previa (por configuración o por naturaleza sensible), se exige que el usuario haya autorizado explícitamente su ejecución (`[s/n]`).
-
-### Flujo de Confirmación Interactiva:
-Para herramientas sensibles (como `execute_bash`) o configuradas con `"require_confirmation": true`:
-
-1. **Tarjeta de Solicitud**: En consola se presenta un panel estilizado con el nombre de la herramienta y los argumentos exactos enviados por el modelo en formato JSON resaltado con sintaxis oscura:
-   ```text
-   ╭─ 🛠️ Llamada a Herramienta: execute_bash ─╮
-   │ {                                        │
-   │   "command": "ls -la /tmp"               │
-   │ }                                        │
-   ╰───────── Parámetros de ejecución ────────╯
-   ¿Deseas permitir la ejecución de esta herramienta? [s/n]: 
-   ```
-2. **Si el usuario aprueba (`s`)**: La herramienta se ejecuta y su salida se muestra en un panel verde con su respectivo badge.
-3. **Si el usuario deniega (`n`) o no autoriza**: La ejecución se bloquea en tiempo de ejecución y se envía un mensaje de error informativo al modelo (`"La herramienta '...' requiere confirmación explícita del usuario y no fue autorizada."`), permitiendo que el LLM comprenda la decisión y responda adecuadamente sin interrumpir la conversación.
-
+### Manejo de Errores hacia el Agente (Sin Cortar la Ejecución)
+- `BaseTool.run()` envuelve toda ejecución en un `try / except`, captura `ToolExecutionError` o cualquier excepción estándar y retorna siempre un diccionario JSON serializable:
+  ```json
+  {
+    "success": false,
+    "error": "Descripción clara del error",
+    "error_type": "ToolExecutionError"
+  }
+  ```
+- Si una herramienta devuelve un objeto no serializable a JSON, `_ensure_json_serializable()` lo normaliza antes de devolverlo.
+- En `core/chat_service.py`, cada `tool_call` corre dentro de su propio bloque `try / except`: si el modelo envía JSON malformado en los argumentos o ocurre cualquier fallo inesperado, el error se envía de vuelta al modelo como mensaje `role: "tool"` para que pueda corregirlo o informar al usuario sin abortar la conversación.
 
 ---
 
 ## Persistencia en Base de Datos
 
-En SQLite (`database.db`), la tabla `messages` incluye soporte nativo para el historial de herramientas:
-- **`role`**: Permite valores `'user'`, `'assistant'` y `'tool'`.
-- **`tool_calls`**: Columna `TEXT` que almacena el JSON con las llamadas generadas por el modelo en ese turno.
-- **`content`**: Contiene el texto de respuesta o el resultado serializado de la herramienta.
+En SQLite (`~/.local/share/cremy/database.db`):
+- Tabla `conversations`: guarda `uuid`, `name`, `model`, **`project_path`** y `created_at`.
+- Tabla `messages`: guarda `role` (`'user'`, `'assistant'`, `'tool'`), `content`, `images`, `tool_calls` y `tool_name`.
 
-Al reanudar una sesión previa con `python main.py resume`, Cremy reconstruye tanto las llamadas como los resultados de herramientas para preservar el contexto completo ante Ollama.
+Al reanudar con `python main.py resume`, Cremy restaura el historial completo de herramientas, el modelo y el proyecto vinculado.
+
+---
+
+## Cargador de Custom Tools en `DATA_DIR`
+
+Para usar Cremy empaquetado desde cualquier directorio (PC o Termux), las herramientas personalizadas viven en la carpeta global de datos:
+
+- **Linux / Termux**: `~/.local/share/cremy/tools/`
+- **macOS**: `~/Library/Application Support/cremy/tools/`
+- **Windows**: `%LOCALAPPDATA%\cremy\tools\`
+
+Al arrancar, [`tools/loader.py`](../tools/loader.py) escanea esta carpeta automáticamente en orden alfabético (ignorando archivos/carpetas que inicien con `.` o `_`, y `__pycache__`) soportando **dos niveles**:
+
+### Reglas del Cargador
+1. **Unicidad estricta de nombres**: ninguna custom tool puede sobrescribir el nombre de una tool del `core` ni el de otra custom tool ya cargada (comparación insensible a mayúsculas/minúsculas). Tampoco se permiten nombres vacíos o con espacios.
+2. **Aislamiento de fallos**: un error de sintaxis, un `ImportError`, un `tool.json` malformado o un nombre duplicado **nunca detiene el arranque de Cremy**. El fallo se registra en `ToolLoadReport.errors` y se muestra al ejecutar `python main.py tools`.
 
 ---
 
 ## Guía: Cómo Crear una Nueva Herramienta
 
-En Cremy puedes crear herramientas bajo dos modalidades según tu objetivo:
-- **Herramientas Oficiales (Built-in)**: Se versionan en Git y forman parte de las herramientas preinstaladas para todos los usuarios.
-- **Herramientas Personales (Locales / Privadas)**: Para tu uso particular, sin que se suban al repositorio de GitHub ni afecten a otros usuarios.
+### Nivel 1: Custom Tool Ligera en Python (`.py` suelto o `carpeta/tool.py`)
 
----
+Ideal cuando tu herramienta solo usa la biblioteca estándar de Python o utilidades del core de Cremy (`self.get_env()`, `get_secret()`, `ToolExecutionError`).
 
-### Paso 1: Definir la Clase de la Herramienta
-
-Crea la clase heredando de `BaseTool`. Por ejemplo, `MiHerramientaTool`:
+1. Crea un archivo en `~/.local/share/cremy/tools/mi_tool.py` (o `~/.local/share/cremy/tools/mi_paquete/tool.py` si necesitas módulos auxiliares locales):
 
 ```python
 from typing import Any, Dict
-from tools.base import BaseTool
+from tools.base import BaseTool, ToolExecutionError
+from core.vault import get_secret
+
 
 class MiHerramientaTool(BaseTool):
-    # 1. Nombre único con el que Ollama identificará la herramienta
     name = "mi_herramienta"
-    # 2. Alias para invocar la herramienta rapidamente desde el chat por comando '/comm'
-    aliases = ["comm"]
-    # 3. Argumento que recibe la herramienta al invocar por comando '/comm <argumento>'
-    primary_arg = "argumento"
-    # 4. Descripción clara para que el modelo sepa cuándo invocarla
-    description = "Descripción detallada de la función y cuándo debe usarse."
-    
-    # 5. Esquema JSON de parámetros (estándar OpenAPI/JSON Schema)
+    aliases = ["mi_cmd"]
+    primary_arg = "texto"
+    description = "Descripción clara de qué hace la herramienta y cuándo usarla."
     parameters = {
         "type": "object",
         "properties": {
-            "parametro_uno": {
+            "texto": {
                 "type": "string",
-                "description": "Explicación del parámetro requerido."
-            },
-            "opcional": {
-                "type": "integer",
-                "description": "Valor numérico opcional."
+                "description": "Texto de entrada a procesar."
             }
         },
-        "required": ["parametro_uno"]
+        "required": ["texto"]
     }
-    
-    # 4. Políticas de confirmación y disponibilidad inicial
-    require_confirmation = False  # True si realiza acciones sensibles (shell, escritura de archivos)
-    enabled_by_default = True     # True para activarla inmediatamente al iniciar
+    require_confirmation = False
+    enabled_by_default = True
 
-    # 5. Lógica de ejecución (síncrona)
     def execute(self, **kwargs) -> Dict[str, Any]:
-        param = kwargs.get("parametro_uno")
-        # Tu lógica en Python aquí...
+        texto = str(kwargs.get("texto", "")).strip()
+        if not texto:
+            raise ToolExecutionError("El parámetro 'texto' no puede estar vacío.")
+
+        env = self.get_env()
+        # Puedes acceder a env.workspace_dir, env.project_dir, env.resolve_path(...)
+        # y también a secretos del vault: token = get_secret("MI_API_KEY")
         return {
-            "resultado": f"Procesado exitosamente: {param}"
+            "procesado": texto.upper(),
+            "workspace": str(env.workspace_dir),
         }
 ```
 
 > [!TIP]
-> **Soporte Nativo para Tareas Asíncronas**:
-> Si tu herramienta necesita realizar peticiones HTTP a APIs externas o tareas I/O asíncronas, simplemente define `async def execute(self, **kwargs) -> Dict[str, Any]:`. La clase base `BaseTool` gestionará el bucle de eventos de `asyncio` automáticamente:
-> ```python
-> import asyncio
-> import urllib.request
-> 
-> class MiHerramientaAsync(BaseTool):
->     name = "mi_tool_async"
->     description = "Consulta asíncrona a un servicio externo."
->     parameters = {"type": "object", "properties": {}, "required": []}
-> 
->     async def execute(self, **kwargs) -> Dict[str, Any]:
->         # Petición sin bloquear el hilo principal
->         data = await asyncio.to_thread(urllib.request.urlopen, "https://api.ejemplo.com/datos")
->         return {"estado": "ok"}
-> ```
+> **Soporte Asíncrono**: también puedes definir `async def execute(self, **kwargs)` y `BaseTool.run()` gestionará `asyncio` automáticamente.
 
 ---
 
-### Paso 2: Registrar la Herramienta
+### Nivel 2: Custom Tool Aislada con Dependencias Propias (`carpeta/tool.json`)
 
-Elige una de las dos modalidades según corresponda:
+Ideal para herramientas que requieren librerías pesadas o con compilación nativa (`pypdf`, `beautifulsoup4`, `pandas`, `playwright`, etc.) **sin contaminar el entorno ligero de Cremy**.
 
-#### Modalidad A: Herramienta Oficial (Built-in en el Repositorio)
-
-1. Guarda el archivo en `tools/definitions/mi_herramienta_tool.py`.
-2. Expórtalo en `tools/definitions/__init__.py`:
-   ```python
-   from tools.definitions.mi_herramienta_tool import MiHerramientaTool
-
-   __all__ = [
-       # ...
-       "MiHerramientaTool",
-   ]
+1. Crea una carpeta dentro de `~/.local/share/cremy/tools/pdf_reader/` con:
+   ```text
+   ~/.local/share/cremy/tools/pdf_reader/
+   ├── tool.json      # Manifiesto de la herramienta
+   ├── run.py         # Script de entrada (JSON por stdin -> JSON por stdout)
+   └── .venv/         # (Opcional) Entorno virtual propio con sus dependencias
    ```
-3. Regístralo en `tools/registry.py` dentro de `_register_default_tools()`:
+
+2. Define `tool.json`:
+   ```json
+   {
+     "name": "pdf_reader",
+     "description": "Extrae texto de un archivo PDF.",
+     "aliases": ["pdf"],
+     "primary_arg": "file_path",
+     "require_confirmation": true,
+     "enabled_by_default": true,
+     "timeout": 30,
+     "command": ["{venv_python}", "run.py"],
+     "parameters": {
+       "type": "object",
+       "properties": {
+         "file_path": {
+           "type": "string",
+           "description": "Ruta del archivo PDF a leer."
+         }
+       },
+       "required": ["file_path"]
+     }
+   }
+   ```
+   - `{venv_python}` se resuelve automáticamente de forma multiplataforma: `.venv/Scripts/python.exe` en Windows, `.venv/bin/python` en Linux/macOS/Termux, o `sys.executable` si no hay `.venv`.
+   - `{tool_dir}` se reemplaza por la ruta absoluta de la carpeta de la herramienta.
+
+3. Implementa `run.py` siguiendo el protocolo JSON `stdin` / `stdout`:
    ```python
-   def _register_default_tools(self):
-       # ...
-       self.register(MiHerramientaTool())
+   import json
+   import sys
+
+   payload = json.loads(sys.stdin.read())
+   args = payload["arguments"]
+   env = payload["environment"]  # {"workspace_dir": "...", "project_dir": "... o None"}
+
+   file_path = args.get("file_path")
+   if not file_path:
+       print(json.dumps({"error": "Debes proporcionar 'file_path'."}))
+       sys.exit(0)
+
+   # Tu lógica usando dependencias instaladas en .venv...
+   print(json.dumps({"result": {"file_path": file_path, "workspace": env["workspace_dir"]}}))
    ```
 
 ---
 
-#### Modalidad B: Herramienta Personal (Privada / Sin Subir a GitHub)
+### Modalidad Core (Herramientas Oficiales del Repositorio)
 
-Para mantener herramientas de uso privado sin que Git las rastree ni suba tus archivos a GitHub:
-
-1. **Ubicación del archivo**:
-   Guarda tu herramienta en cualquiera de estas rutas (ambas están protegidas en `.gitignore`):
-   - Dentro de la carpeta dedicada: `tools/custom/mi_herramienta_tool.py`
-   - O en `tools/definitions/` usando el prefijo `custom_`: `tools/definitions/custom_mi_herramienta.py`
-
-2. **Registro en `extensions.py`**:
-   Crea o edita el archivo `extensions.py` en la raíz del proyecto (este archivo también está protegido en `.gitignore`):
-   ```python
-   from tools.registry import registry
-   from tools.custom.mi_herramienta_tool import MiHerramientaTool
-
-   def init_tools():
-       """Define y carga las tools personalizadas del usuario."""
-       registry.register(MiHerramientaTool())
-   ```
-
-3. **Carga automática y segura**:
-   El archivo `main.py` incluye una importación segura con `try-except`:
-   ```python
-   try:
-       from extensions import init_tools
-       init_tools()
-   except ImportError:
-       pass
-   ```
-   * En tu entorno local: Detectará `extensions.py` y registrará tus herramientas personales automáticamente.
-   * En GitHub o si otros clonan tu repositorio: Al no existir `extensions.py`, continuará funcionando con las herramientas oficiales sin arrojar errores.
+Si deseas contribuir una herramienta integrada al núcleo de Cremy:
+1. Guarda la clase en `tools/definitions/<nombre>_tool.py` (usando solo stdlib).
+2. Expórtala en `tools/definitions/__init__.py`.
+3. Regístrala en `_register_default_tools()` dentro de `tools/registry.py`.
 
 ---
 
-### Paso 3: Verificar en la CLI
-
-Una vez registrada (sea oficial o personal), Cremy la incorporará inmediatamente al catálogo:
+### Verificar en la CLI
 
 ```bash
-# Ver en la tabla con su estado
 python main.py tools
-
-# Activar o desactivar
-python main.py enable_tool -t mi_herramienta
-python main.py disable_tool -t mi_herramienta
-
-# Cambiar política de confirmación
-python main.py tool_confirm -t mi_herramienta -v true
 ```
-
+Tu nueva herramienta aparecerá inmediatamente en la tabla con su origen (`custom` o `custom-isolated`), lista para invocarse por Ollama o manualmente con `/<nombre_o_alias>`.
