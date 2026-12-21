@@ -34,6 +34,8 @@ class BaseTool(ABC):
     enabled_by_default: bool = True
     aliases: List[str] = []
     primary_arg: Optional[str] = None
+    source: str = "core"
+    source_path: Optional[str] = None
 
     def to_ollama_tool(self) -> Dict[str, Any]:
         """Convierte la definición de la herramienta al formato compatible con la API de Ollama."""
