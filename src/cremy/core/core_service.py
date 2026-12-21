@@ -1,0 +1,831 @@
+from rich.markdown import Markdown
+from rich.live import Live
+from rich.syntax import Syntax
+from rich.table import Table
+import urllib.request
+import urllib.error
+import json
+import sys
+import os
+from halo import Halo
+from colorama import init, Fore, Style
+import questionary
+from questionary import Choice
+from prompt_toolkit.shortcuts import CompleteStyle
+from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
+from cremy.utils.format_time import format_duration
+from cremy.core.chat_service import send_chat_request, clear_context, context
+from cremy.core.environment import EnvironmentRules, env_manager
+from cremy.core.paths import get_app_paths_summary
+from cremy.gui.render import render_message
+from cremy.persistence.db import DataService
+from cremy.gui.render import render_conversation, render_banner
+from cremy.core.command_service import command_service
+from cremy.core.vault import set_secret
+from cremy.tools.registry import registry
+from cremy.gui.theme import (
+    CatppuccinMocha,
+    C_ASSISTANT,
+    C_ERROR,
+    C_INFO,
+    C_MUTED,
+    C_RESET,
+    C_SUCCESS,
+    C_SYSTEM,
+    C_TOOL,
+    C_USER,
+    C_WARNING,
+    QUESTIONARY_MOCHA_STYLE,
+    console,
+    ansi_hex
+)
+
+
+init(autoreset=True)
+
+dataservice = DataService()
+
+
+def instant_req(args):
+    """
+    Realizar una pregunta rapida a Ollama, soportando comandos /command de herramientas y sesión.
+    """
+    if not getattr(args, "text", None):
+        req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        args.text = req
+    else:
+        req = args.text
+    if not args.text or not args.text.strip():
+        print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
+        return 1
+
+    args.uuid = None
+    project_arg = getattr(args, "project", None)
+    prev_env = env_manager.get_current() if env_manager.has_active_environment() else None
+    try:
+        env_manager.start_ephemeral_env(project_path=project_arg)
+    except Exception as env_err:
+        print(f"\n{C_ERROR}Error al vincular proyecto: {env_err}{C_RESET}")
+        return 1
+
+    try:
+        stripped = req.strip()
+        if not stripped:
+            return 0
+
+        # Soporte para comandos de imagen interactiva (/image o /img)
+        if stripped.startswith(("/image", "/img")):
+            prompt, attached_images = parse_interactive_image_input(req)
+            if attached_images:
+                return send_chat_request(args, user_input=prompt, images=attached_images)
+            else:
+                print(f"{C_WARNING}Uso: {C_INFO}/image <ruta_de_imagen> [pregunta opcional]{C_RESET}")
+                return 1
+
+        if command_service.is_command(stripped):
+            dispatch_res = command_service.dispatch(stripped, args)
+            if dispatch_res.should_exit:
+                return 0
+            if dispatch_res.should_skip_model:
+                return dispatch_res.exit_code
+            if dispatch_res.enriched_prompt:
+                prompt_to_send, attached_images = parse_interactive_image_input(dispatch_res.enriched_prompt)
+                if attached_images:
+                    return send_chat_request(args, user_input=prompt_to_send, images=attached_images)
+                else:
+                    return send_chat_request(args, user_input=dispatch_res.enriched_prompt)
+            if dispatch_res.handled:
+                return dispatch_res.exit_code
+
+        # Entrada normal del usuario
+        prompt, attached_images = parse_interactive_image_input(req)
+        if attached_images:
+            return send_chat_request(args, user_input=prompt, images=attached_images)
+        else:
+            return send_chat_request(args, user_input=req)
+    finally:
+        env_manager.set_current(prev_env)
+
+
+def handle_interactive_chat_turn(req: str, args):
+    """
+    Procesa un turno en el bucle interactivo de chat o continue_chat.
+    Retorna (should_continue: bool, exit_code: int).
+    """
+    stripped = req.strip()
+    if not stripped:
+        return True, 0
+
+    # Soporte para comandos de imagen interactiva (/image o /img)
+    if stripped.startswith(("/image", "/img")):
+        prompt, attached_images = parse_interactive_image_input(req)
+        if attached_images:
+            code = send_chat_request(args, user_input=prompt, images=attached_images)
+            return True, code
+        else:
+            print(f"{C_WARNING}Uso: {C_INFO}/image <ruta_de_imagen> [pregunta opcional]{C_RESET}")
+            return True, 0
+
+    if command_service.is_command(stripped):
+        dispatch_res = command_service.dispatch(stripped, args)
+        if dispatch_res.should_exit:
+            return False, 0
+        if dispatch_res.should_skip_model:
+            return True, dispatch_res.exit_code
+        if dispatch_res.enriched_prompt:
+            prompt_to_send, attached_images = parse_interactive_image_input(dispatch_res.enriched_prompt)
+            if attached_images:
+                code = send_chat_request(args, user_input=prompt_to_send, images=attached_images)
+            else:
+                code = send_chat_request(args, user_input=dispatch_res.enriched_prompt)
+            return True, code
+        if dispatch_res.handled:
+            return True, dispatch_res.exit_code
+
+    # Entrada normal del usuario
+    prompt, attached_images = parse_interactive_image_input(req)
+    if attached_images:
+        code = send_chat_request(args, user_input=prompt, images=attached_images)
+    else:
+        code = send_chat_request(args, user_input=req)
+    return True, code
+
+
+def chat(args):
+    """
+    Iniciar una conversacion con un modelo de IA local usando Ollama
+    """
+    render_banner();
+
+    # Validar proyecto si fue pasado por CLI antes de crear la conversación
+    project_arg = getattr(args, "project", None)
+    validated_project_path = None
+    if project_arg:
+        from pathlib import Path
+        candidate = Path(project_arg).expanduser().resolve()
+        if not candidate.exists() or not candidate.is_dir():
+            print(f"\n{C_ERROR}Error: La ruta de proyecto '{project_arg}' no existe o no es un directorio.{C_RESET}")
+            return 1
+        validated_project_path = str(candidate)
+        print(f'Project: {validated_project_path}')
+
+    if not getattr(args, "text", None):
+        req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        args.text = req
+    else:
+        req = args.text
+    if not args.text or not args.text.strip():
+        print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
+        return 1
+
+    if get_config('model') == 'ollama':
+        print(f"\n{C_ERROR}Error: No se ingreso un modelo valido, configura con el comando 'change_model'.{C_RESET}")
+        return 1
+
+    # Limpiar el contexto en memoria para una nueva conversación
+    clear_context()
+
+    initial_input = args.text
+    initial_prompt = initial_input
+
+    # Evaluar si la entrada inicial es un comando slash
+    if command_service.is_command(initial_input):
+        dispatch_res = command_service.dispatch(initial_input, args)
+        if dispatch_res.should_exit:
+            return 0
+        if dispatch_res.should_skip_model:
+            initial_prompt = None
+        elif dispatch_res.enriched_prompt:
+            initial_prompt = dispatch_res.enriched_prompt
+
+    if initial_prompt:
+        name = " ".join(args.text.split()[:5])
+        model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
+        args.uuid = dataservice.create_conversation(name, model=model_to_bind, project_path=validated_project_path)
+        env = env_manager.start_conversation_env(args.uuid, project_path=validated_project_path)
+        print(f'\nNew Chat - {args.uuid}')
+        print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+        if env.project_dir:
+            print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
+        prompt, attached_images = parse_interactive_image_input(initial_prompt)
+        if attached_images:
+            exit_code = send_chat_request(args, user_input=prompt, images=attached_images)
+        else:
+            exit_code = send_chat_request(args, user_input=initial_prompt)
+    else:
+        name = "Nuevo Chat"
+        model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
+        args.uuid = dataservice.create_conversation(name, model=model_to_bind, project_path=validated_project_path)
+        env = env_manager.start_conversation_env(args.uuid, project_path=validated_project_path)
+        print(f'\nNew Chat - {args.uuid}')
+        print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+        if env.project_dir:
+            print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
+        exit_code = 0
+
+    while exit_code == 0:
+        req = questionary.autocomplete("Usuario: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        should_continue, exit_code = handle_interactive_chat_turn(req, args)
+        if not should_continue:
+            break
+
+    return exit_code
+
+
+def continue_chat(args):
+    """
+    Iniciar una conversacion con un modelo de IA local usando Ollama
+    """
+    uuid = select_conversation()
+    if not uuid or uuid == 1:
+        print(f"\n{C_ERROR}Error: No se seleccionó una conversación válida.{C_RESET}")
+        return 0
+    
+    # Asignar el UUID a los argumentos para que send_chat_request lo use
+    args.uuid = uuid
+
+    # Detectar el modelo y proyecto asociados a la conversación
+    conv_data = dataservice.show_one(str(uuid))
+    bound_model = conv_data[3] if conv_data and len(conv_data) > 3 else None
+    bound_project = conv_data[4] if conv_data and len(conv_data) > 4 else None
+
+    project_override = getattr(args, "project", None)
+    effective_project = project_override or bound_project
+    try:
+        env = env_manager.start_conversation_env(str(uuid), project_path=effective_project)
+        if project_override and env.project_dir:
+            dataservice.update_project_path(str(uuid), str(env.project_dir))
+    except Exception as env_err:
+        print(f"{C_WARNING}Advertencia al restaurar proyecto '{effective_project}': {env_err}{C_RESET}")
+        env = env_manager.start_conversation_env(str(uuid), project_path=None)
+
+    print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
+    if env.project_dir:
+        print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
+
+    if not getattr(args, 'model', None):
+        if bound_model:
+            args.model = bound_model
+            print(f"{C_INFO}Modelo asociado al chat: {C_SUCCESS}{args.model}{C_RESET}")
+    else:
+        if bound_model and args.model != bound_model:
+            print(f"{C_WARNING}Cambiando temporalmente el modelo a: {C_SUCCESS}{args.model}{C_RESET} {C_MUTED}(original: {bound_model}){C_RESET}")
+
+    # Limpiar contexto y cargar el historial de la conversación seleccionada
+    clear_context()
+    
+    render_banner();
+
+    messages = dataservice.show_messages(str(uuid))
+    if messages:
+        for message in messages:
+            msg_obj = {"role": message[1], "content": message[2]}
+            if len(message) > 4 and message[4]:
+                try:
+                    img_list = json.loads(message[4]) if isinstance(message[4], str) else message[4]
+                    if img_list:
+                        b64_list = []
+                        for p in img_list:
+                            try:
+                                b64_list.append(encode_image(p))
+                            except Exception:
+                                pass
+                        if b64_list:
+                            msg_obj["images"] = b64_list
+                except Exception:
+                    pass
+            if len(message) > 5 and message[5]:
+                try:
+                    tools_list = json.loads(message[5]) if isinstance(message[5], str) else message[5]
+                    if tools_list:
+                        msg_obj["tool_calls"] = tools_list
+                except Exception:
+                    pass
+            context.append(msg_obj)
+
+    render_conversation(str(uuid))
+    exit_code = 0
+
+    while exit_code == 0:
+        req = questionary.autocomplete("Usuario: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        should_continue, exit_code = handle_interactive_chat_turn(req, args)
+        if not should_continue:
+            break
+
+    return exit_code
+
+def delete_chat(args):
+    """
+    Iniciar una conversacion con un modelo de IA local usando Ollama
+    """
+    uuid = select_conversation()
+    if not uuid or uuid == 1:
+        print(f"\n{C_ERROR}Error: No se seleccionó una conversación válida.{C_RESET}")
+        return 0
+    
+    delete = dataservice.delete(uuid)
+    if delete:
+        rules = EnvironmentRules.from_config()
+        if rules.workspace_auto_cleanup_on_delete:
+            removed_ws = env_manager.delete_conversation_workspace(uuid)
+            if removed_ws:
+                print(f"{C_MUTED}Workspace de la conversación eliminado.{C_RESET}")
+        print(f"\n{C_SUCCESS}Conversación eliminada exitosamente.{C_RESET}") 
+    return 0
+
+
+def show_env(args=None):
+    """Muestra las rutas globales de Cremy, reglas configuradas y entorno activo."""
+    paths = get_app_paths_summary()
+    rules = EnvironmentRules.from_config()
+
+    table_paths = Table(
+        title=f"[bold {CatppuccinMocha.MAUVE}]Rutas Globales de Cremy (PlatformDirs)[/bold {CatppuccinMocha.MAUVE}]",
+        header_style=f"bold {CatppuccinMocha.BLUE}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_paths.add_column("Recurso", style=f"bold {CatppuccinMocha.TEAL}", min_width=18)
+    table_paths.add_column("Ruta", justify="left")
+    table_paths.add_row("Configuración", paths["config_file"])
+    table_paths.add_row("Base de datos", paths["database_file"])
+    table_paths.add_row("Workspaces", paths["workspaces_dir"])
+    table_paths.add_row("Tools personalizadas", paths["custom_tools_dir"])
+    table_paths.add_row("Caché efímero", paths["ephemeral_dir"])
+
+    table_rules = Table(
+        title=f"[bold {CatppuccinMocha.MAUVE}]Reglas Globales de Entornos[/bold {CatppuccinMocha.MAUVE}]",
+        header_style=f"bold {CatppuccinMocha.YELLOW}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_rules.add_column("Regla", style=f"bold {CatppuccinMocha.PEACH}", min_width=26)
+    table_rules.add_column("Valor", justify="left")
+    table_rules.add_row("Auto-limpiar workspace", "Sí" if rules.workspace_auto_cleanup_on_delete else "No")
+    table_rules.add_row("Tamaño máx. archivo", format_bytes(rules.max_file_size_bytes))
+    table_rules.add_row("Patrones bloqueados (project)", ", ".join(rules.blocked_project_patterns))
+    table_rules.add_row("Sandbox modo", f"{rules.sandbox.mode} (require_bwrap={'Sí' if rules.sandbox.require_bwrap else 'No'})")
+    table_rules.add_row("Sandbox red permitida", "Sí" if rules.sandbox.allow_network else "No (--unshare-net)")
+    table_rules.add_row("Sandbox timeout", f"{rules.sandbox.default_timeout}s (máx {rules.sandbox.max_timeout}s)")
+
+    console.print()
+    console.print(table_paths)
+    console.print()
+    console.print(table_rules)
+
+    if env_manager.has_active_environment():
+        active = env_manager.get_current()
+        table_active = Table(
+            title=f"[bold {CatppuccinMocha.GREEN}]Entorno Activo de la Sesión[/bold {CatppuccinMocha.GREEN}]",
+            header_style=f"bold {CatppuccinMocha.GREEN}",
+            border_style=CatppuccinMocha.SURFACE1,
+            show_lines=False,
+        )
+        table_active.add_column("Entorno", style=f"bold {CatppuccinMocha.TEAL}", min_width=18)
+        table_active.add_column("Estado / Ruta", justify="left")
+        ws_label = f"{active.workspace_dir} ({'efímero' if active.ephemeral else 'conversación'})"
+        proj_label = str(active.project_dir) if active.project_dir else f"[{CatppuccinMocha.OVERLAY0}]No vinculado (usa /project <ruta>)[/]"
+        table_active.add_row("workspace", ws_label)
+        table_active.add_row("project", proj_label)
+        console.print()
+        console.print(table_active)
+
+    console.print()
+    return 0
+
+def select_conversation():
+    """
+    Seleccionar una conversacion guardada en la base de datos y retornar UUID
+    """
+    conversations = dataservice.show_all()
+
+    choices = [
+        Choice(
+            title=f"{conversation[0]} - {conversation[1]} [{conversation[3]}]",   
+            value=conversation[0]
+        )
+        for conversation in conversations
+    ]
+
+    uuid = questionary.select("Selecciona un modelo:", choices=choices).ask()
+
+    return uuid
+
+
+def show_models(args):
+    url_base = get_config("url")
+    url = f"{url_base}/api/tags"
+    req = urllib.request.Request(
+        url,
+        headers={"Content-Type": "application/json"}
+    )
+
+    spinner = Halo(text=f'{C_INFO}Consultando modelos en {url_base}...{C_RESET}', spinner='dots')
+    try:
+        spinner.start()
+        with urllib.request.urlopen(req, timeout=5) as response:
+            spinner.stop()
+            response_body = response.read().decode("utf-8")
+            data = json.loads(response_body)
+
+            models = data.get("models", [])
+            models_dict = {}
+
+            if not models:
+                print(f"\n{C_WARNING}No se encontraron modelos instalados en tu servidor Ollama.{C_RESET}")
+                print(f"{C_INFO}Puedes descargar un modelo ejecutando por ejemplo:")
+                print(f"  ollama run qwen3.5:2b (visión y razonamiento)")
+                print(f"  ollama run llama3.2:1b (ligero y rápido){C_RESET}")
+                return 0
+
+            current_default = get_config("model")
+
+            table = Table(
+                title=f"[bold {CatppuccinMocha.MAUVE}]Modelos de IA Disponibles en Ollama[/bold {CatppuccinMocha.MAUVE}]\n[{CatppuccinMocha.OVERLAY0}]{url_base}[/]",
+                header_style=f"bold {CatppuccinMocha.BLUE}",
+                border_style=CatppuccinMocha.SURFACE1,
+                show_lines=False
+            )
+            table.add_column("Modelo", style="bold", min_width=22)
+            table.add_column("Parámetros", justify="center")
+            table.add_column("Cuantización", justify="center")
+            table.add_column("Tamaño", justify="right")
+            table.add_column("Contexto", justify="center")
+            table.add_column("Capacidades Detectadas", justify="left")
+
+            for m in models:
+                model_name = m.get("name") or m.get("model", "desconocido")
+                size_bytes = m.get("size", 0)
+                size_str = format_bytes(size_bytes)
+                details = m.get("details") or {}
+                param_size = details.get("parameter_size", "N/A")
+                quant = details.get("quantization_level", "N/A")
+                ctx_len = details.get("context_length")
+
+                if ctx_len:
+                    ctx_str = f"{int(ctx_len // 1024)}k" if ctx_len >= 1024 else str(ctx_len)
+                else:
+                    ctx_str = "N/A"
+
+                raw_caps = list(m.get("capabilities", []))
+                families = [f.lower() for f in details.get("families", [])]
+                family = str(details.get("family", "")).lower()
+                name_lower = model_name.lower()
+
+                # Inferir capacidades si no vienen explícitas
+                if not raw_caps:
+                    if any(vf in families or vf == family for vf in ["clip", "mllama", "vision", "qwen35"]) or any(vn in name_lower for vn in ["vision", "llava", "minicpm-v", "moondream", "vl"]):
+                        raw_caps.append("vision")
+                    if any(rn in name_lower for rn in ["r1", "thinking", "reason", "qwq"]):
+                        raw_caps.append("thinking")
+                    if "coder" in name_lower or "code" in name_lower:
+                        raw_caps.append("code")
+                    if not raw_caps:
+                        raw_caps.append("completion")
+
+                badges = []
+                if "vision" in raw_caps or any(vn in name_lower for vn in ["vision", "minicpm-v", "llava"]):
+                    badges.append(f"[bold {CatppuccinMocha.SKY}]Visión[/]")
+                if "thinking" in raw_caps or any(rn in name_lower for rn in ["thinking", "r1"]):
+                    badges.append(f"[bold {CatppuccinMocha.MAUVE}]Razonamiento[/]")
+                if "tools" in raw_caps:
+                    badges.append(f"[bold {CatppuccinMocha.YELLOW}]Tools[/]")
+                if "code" in raw_caps or "coder" in name_lower:
+                    badges.append(f"[bold {CatppuccinMocha.BLUE}]Código[/]")
+                if "completion" in raw_caps:
+                    badges.append(f"[{CatppuccinMocha.OVERLAY0}]Texto[/]")
+
+                cap_display = " ".join(badges) if badges else f"[{CatppuccinMocha.OVERLAY0}]General[/]"
+
+                is_default = (model_name == current_default)
+                if is_default:
+                    name_display = f"[bold {CatppuccinMocha.GREEN}]{model_name}[/] [bold {CatppuccinMocha.YELLOW}](Default)[/]"
+                else:
+                    name_display = f"[{CatppuccinMocha.TEXT}]{model_name}[/]"
+
+                table.add_row(name_display, param_size, quant, size_str, ctx_str, cap_display)
+
+                models_dict[model_name] = {
+                    "name": model_name,
+                    "capabilities": raw_caps,
+                    "parameter_size": param_size,
+                    "quantization": quant,
+                    "size": size_bytes,
+                    "context_length": ctx_len
+                }
+
+            write_config("models", models_dict)
+            print()
+            console.print(table)
+            print(f"\n{C_ASSISTANT}Modelo activo por defecto:{C_RESET} {C_SUCCESS}{current_default}{C_RESET}")
+            print(f"{C_WARNING}Tip: Cambia el modelo por defecto con: {C_INFO}python main.py change_model -m <nombre>{C_RESET}")
+            return 0
+
+    except urllib.error.HTTPError as e:
+        spinner.stop()
+        print(f"{C_ERROR}{Style.BRIGHT}\nError HTTP del servidor ({e.code}): {e.reason}{Style.RESET_ALL}")
+        print(f"{C_WARNING}Verifica que la URL del servidor Ollama sea correcta: {C_USER}{url_base}{Style.RESET_ALL}")
+        return 1
+    except urllib.error.URLError as e:
+        spinner.stop()
+        print(f"{C_ERROR}{Style.BRIGHT}\nError de conexión con Ollama: {e.reason}{Style.RESET_ALL}")
+        print(f"{C_WARNING}No se pudo contactar al servidor en: {C_USER}{url_base}{Style.RESET_ALL}")
+        print(f"{C_WARNING}Verifica que el servicio esté corriendo con: {C_USER}ollama serve{Style.RESET_ALL}")
+        print(f"{C_WARNING}O cambia la URL configurada con: {C_USER}python main.py change_server -u <url>{Style.RESET_ALL}")
+        return 1
+    except TimeoutError:
+        spinner.stop()
+        print(f"{C_ERROR}{Style.BRIGHT}\nTiempo de espera agotado al conectar con Ollama en {url_base}.{Style.RESET_ALL}")
+        return 1
+    except json.JSONDecodeError:
+        spinner.stop()
+        print(f"{C_ERROR}{Style.BRIGHT}\nError: La respuesta del servidor no es un JSON válido.{Style.RESET_ALL}")
+        return 1
+    except Exception as e:
+        spinner.stop()
+        print(f"{C_ERROR}{Style.BRIGHT}\nError inesperado: {e}{Style.RESET_ALL}")
+        return 1
+
+def change_models(args):
+
+    print(f"\n{ansi_hex(CatppuccinMocha.GREEN)}Modelo actual: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config("model")}\n{C_RESET}")
+    models = get_config("models")
+    if not models:
+        print(f"{C_WARNING}{Style.BRIGHT}No tienes modelos guardados en la configuración. Consulta con 'models' primero.{Style.RESET_ALL}")
+        return 1
+    
+    model = questionary.select("Selecciona un modelo de IA:", choices=models).ask()
+
+    if model not in models:
+        show_models(args)
+        print(f"{C_ERROR}{Style.BRIGHT}\nModelo '{model}' no encontrado, verifica el nombre.{Style.RESET_ALL}")
+        return 1
+
+    write_config("model", model)
+    print(f"{ansi_hex(CatppuccinMocha.GREEN, True)}\nModelo default cambiado exitosamente a: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config('model')}{Style.RESET_ALL}")
+    return 0
+
+def save_usage(model, tokens, duration):
+    from cremy.utils.helpers import save_usage as _save
+    return _save(model, tokens, duration)
+
+def show_usage(args):
+    spinner = Halo(text=f'{C_USER}Obteniendo modelos...{Style.RESET_ALL}', spinner='dots')
+    spinner.start()
+    usage = get_config("usage")
+    if not usage:
+        spinner.stop()
+        print(f"{C_WARNING}{Style.BRIGHT}No hay estadísticas de uso disponibles.")
+        return
+    if not args.model:
+        spinner.stop()
+        usage = dict(sorted(usage.items(), key=lambda item: item[1]['tokens'], reverse=True))
+        for model, data in usage.items():
+            print(f"{C_SUCCESS}\n• {model}:")
+            print(f"{C_USER}     Tokens totales: {Style.RESET_ALL}{data['tokens']}")
+            print(f"{C_USER}     Tiempo de actividad: {Style.RESET_ALL}{format_duration(data['duration'])}")
+        return
+
+    if args.model not in usage:
+        spinner.stop()
+        print(f"{C_WARNING}{Style.BRIGHT}No hay estadísticas de uso para el modelo '{args.model}'.")
+        return
+    spinner.stop()
+    print(f"{C_SUCCESS}\n• {args.model}:")
+    print(f"{C_USER}     Tokens totales: {Style.RESET_ALL}{usage[args.model]['tokens']}")
+    print(f"{C_USER}     Tiempo de actividad: {Style.RESET_ALL}{format_duration(usage[args.model]['duration'])}")
+    print("\n")
+
+def change_host(args):
+    try:
+        if not args.url:
+            print(f"\nHost actual: {get_config("url")}\n")
+            print(f"{C_WARNING}{Style.BRIGHT}Ingresa la URL del host.{Style.RESET_ALL}")
+            return 1
+
+        write_config("url", args.url)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nURL del host cambiada exitosamente a: {get_config('url')}{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar la URL del host: {e}{Style.RESET_ALL}")
+
+def system_prompt(args):
+    try:
+        if not args.text:
+            print(f"\n{ansi_hex(CatppuccinMocha.GREEN)}System prompt actual: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config("system_prompt")}\n")
+            print(f"{C_WARNING}{Style.BRIGHT}No se ingreso un nuevo system prompt.{Style.RESET_ALL}")
+            return 1
+        write_config("system_prompt", args.text)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nSystem prompt cambiado exitosamente.{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar el system prompt: {e}{Style.RESET_ALL}")
+        return 1
+
+def show_options(args):
+    options = get_config("options") or {}
+    print(f"{C_ASSISTANT}\nParámetros de opciones configurados:{Style.RESET_ALL}")
+    if not options:
+        print(f"{C_WARNING}  (Ninguna opción personalizada configurada. Se usan los valores por defecto del modelo en Ollama){Style.RESET_ALL}")
+    else:
+        for key, val in options.items():
+            print(f"{C_USER}  • {key}: {Fore.GREEN}{val} {Fore.WHITE}({type(val).__name__}){Style.RESET_ALL}")
+
+    print(f"{C_ASSISTANT}\nOpciones comunes soportadas por Ollama:{ansi_hex(CatppuccinMocha.TEXT)}")
+    print(f"{Fore.WHITE}  • {C_USER}temperature{ansi_hex(CatppuccinMocha.TEXT)} (float): Creatividad / aleatoriedad (ej. 0.2 factual, 0.7 balanceado, 1.2 creativo)")
+    print(f"{Fore.WHITE}  • {C_USER}num_ctx{ansi_hex(CatppuccinMocha.TEXT)} (int): Tamaño de ventana de contexto en tokens (ej. 2048, 4096, 8192, 32768)")
+    print(f"{Fore.WHITE}  • {C_USER}top_p{ansi_hex(CatppuccinMocha.TEXT)} (float): Muestreo por núcleo (ej. 0.9)")
+    print(f"{Fore.WHITE}  • {C_USER}top_k{ansi_hex(CatppuccinMocha.TEXT)} (int): Limita a los K tokens más probables (ej. 40)")
+    print(f"{Fore.WHITE}  • {C_USER}num_predict{ansi_hex(CatppuccinMocha.TEXT)} (int): Máximo de tokens a generar (-1 para ilimitado)")
+    print(f"{Fore.WHITE}  • {C_USER}repeat_penalty{ansi_hex(CatppuccinMocha.TEXT)} (float): Penalización por repetición (ej. 1.1)")
+    print(f"{Fore.WHITE}  • {C_USER}seed{ansi_hex(CatppuccinMocha.TEXT)} (int): Semilla para reproducibilidad de respuestas")
+    print(f"\n{C_WARNING}Tip: Modifica una opción con {C_USER}python main.py set_option -k <clave> -v <valor>{Style.RESET_ALL}")
+    return 0
+
+def set_option(args):
+    if not args.key or args.value is None:
+        print(f"{C_WARNING}{Style.BRIGHT}Uso requerido: set_option -k <clave> -v <valor>{Style.RESET_ALL}")
+        return 1
+
+    options = get_config("options") or {}
+    parsed_value = parse_option_value(args.value)
+    options[args.key] = parsed_value
+    write_config("options", options)
+    print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nOpción configurada exitosamente:{Style.RESET_ALL}")
+    print(f"{C_USER}  • {args.key}: {Fore.GREEN}{parsed_value} {Fore.WHITE}({type(parsed_value).__name__}){Style.RESET_ALL}")
+    return 0
+
+def reset_options(args):
+    write_config("options", {})
+    print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nOpciones restablecidas exitosamente. Ahora se usan los valores por defecto de Ollama.{Style.RESET_ALL}")
+    return 0
+
+def think_handler(args):
+    think_enabled = get_config("think")
+    if think_enabled:
+        write_config("think", False)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nModo razonamiento desactivado exitosamente.{Style.RESET_ALL}")
+    else:
+        write_config("think", True)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nModo razonamiento activado exitosamente.{Style.RESET_ALL}")
+    return 0
+
+def show_tools(args):
+    """Muestra una tabla con las herramientas disponibles, estado y confirmación."""
+    from cremy.tools.registry import registry
+    from cremy.utils.helpers import get_tools_config
+
+    cfg = get_tools_config()
+    global_enabled = cfg.get("enabled", True)
+    tools_settings = cfg.get("tools", {})
+    all_tools = registry.list_tools()
+
+    status_badge = f"[bold {CatppuccinMocha.GREEN}]Activado[/]" if global_enabled else f"[bold {CatppuccinMocha.RED}]Desactivado[/]"
+    
+    table = Table(
+        title=f"[bold {CatppuccinMocha.BLUE}]Herramientas de IA (Tools / Function Calling)[/]\nEstado global: {status_badge}",
+        header_style=f"bold {CatppuccinMocha.YELLOW}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False
+    )
+    table.add_column("Herramienta", style=f"bold {CatppuccinMocha.TEAL}", min_width=20)
+    table.add_column("Origen", justify="center")
+    table.add_column("Estado", justify="center")
+    table.add_column("Confirmación", justify="center")
+    table.add_column("Descripción", justify="left")
+
+    for tool in all_tools:
+        tool_cfg = tools_settings.get(tool.name, {})
+        is_enabled = tool_cfg.get("enabled", tool.enabled_by_default)
+        needs_confirm = tool_cfg.get("require_confirmation", tool.require_confirmation)
+        source = getattr(tool, "source", "core")
+
+        if source == "core":
+            source_str = f"[{CatppuccinMocha.BLUE}]core[/]"
+        elif source == "custom-subprocess":
+            source_str = f"[{CatppuccinMocha.MAUVE}]custom-isolated[/]"
+        else:
+            source_str = f"[{CatppuccinMocha.PEACH}]custom[/]"
+
+        enabled_str = f"[bold {CatppuccinMocha.GREEN}]Activada[/]" if is_enabled else f"[bold {CatppuccinMocha.RED}]Desactivada[/]"
+        confirm_str = f"[{CatppuccinMocha.YELLOW}]Requerida[/]" if needs_confirm else f"[{CatppuccinMocha.TEAL}]Automática[/]"
+
+        table.add_row(
+            f"[bold {CatppuccinMocha.TEAL}]{tool.name}[/]",
+            source_str,
+            enabled_str,
+            confirm_str,
+            tool.description
+        )
+
+    console.print(table)
+
+    from cremy.tools.loader import get_last_load_report
+    load_report = get_last_load_report()
+    if load_report.errors:
+        from rich.panel import Panel
+        err_lines = [f"• [bold]{err.source_path}[/]: {err.reason}" for err in load_report.errors]
+        console.print()
+        console.print(
+            Panel(
+                "\n".join(err_lines),
+                title=f"[bold {CatppuccinMocha.YELLOW}]Advertencias al cargar custom tools[/]",
+                border_style=CatppuccinMocha.YELLOW,
+                expand=False,
+            )
+        )
+    print(f"\n{C_WARNING}Tip:{C_RESET}")
+    print(f"  • Activar/desactivar: {C_INFO}python main.py enable_tool -t <nombre>{C_RESET} / {C_INFO}disable_tool -t <nombre>{C_RESET}")
+    print(f"  • Cambiar confirmación: {C_INFO}python main.py tool_confirm -t <nombre> -v <true/false>{C_RESET}")
+    print(f"  • Conmutar globalmente: {C_INFO}python main.py toggle_tools{C_RESET}")
+    return 0
+
+def enable_tool(args):
+    """Activa una herramienta específica."""
+    from cremy.tools.registry import registry
+    from cremy.utils.helpers import update_tool_setting
+
+    tool_name = args.tool.strip()
+    if not registry.get_tool(tool_name):
+        print(f"{C_ERROR}{Style.BRIGHT}Error:{Style.RESET_ALL} La herramienta '{tool_name}' no existe en el catálogo.")
+        return 1
+
+    update_tool_setting(tool_name, enabled=True)
+    print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nHerramienta '{tool_name}' activada exitosamente.{Style.RESET_ALL}")
+    return 0
+
+def disable_tool(args):
+    """Desactiva una herramienta específica."""
+    from cremy.tools.registry import registry
+    from cremy.utils.helpers import update_tool_setting
+
+    tool_name = args.tool.strip()
+    if not registry.get_tool(tool_name):
+        print(f"{C_ERROR}{Style.BRIGHT}Error:{Style.RESET_ALL} La herramienta '{tool_name}' no existe en el catálogo.")
+        return 1
+
+    update_tool_setting(tool_name, enabled=False)
+    print(f"{C_WARNING}{Style.BRIGHT}\nHerramienta '{tool_name}' desactivada exitosamente.{Style.RESET_ALL}")
+    return 0
+
+def set_tool_confirmation(args):
+    """Configura si una herramienta requiere confirmación previa."""
+    from cremy.tools.registry import registry
+    from cremy.utils.helpers import update_tool_setting, parse_option_value
+
+    tool_name = args.tool.strip()
+    if not registry.get_tool(tool_name):
+        print(f"{C_ERROR}{Style.BRIGHT}Error:{Style.RESET_ALL} La herramienta '{tool_name}' no existe en el catálogo.")
+        return 1
+
+    parsed_val = parse_option_value(args.value)
+    if not isinstance(parsed_val, bool):
+        print(f"{C_ERROR}{Style.BRIGHT}Error:{Style.RESET_ALL} El valor debe ser 'true' o 'false'.")
+        return 1
+
+    update_tool_setting(tool_name, require_confirmation=parsed_val)
+    mode_str = "requerirá confirmación del usuario" if parsed_val else "se ejecutará automáticamente sin confirmación"
+    print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nConfiguración actualizada:{Style.RESET_ALL} La herramienta '{tool_name}' {mode_str}.")
+    return 0
+
+def toggle_tools_handler(args):
+    """Conmuta el uso de herramientas a nivel global."""
+    from cremy.utils.helpers import toggle_tools_global
+
+    new_state = toggle_tools_global()
+    if new_state:
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nSistema de herramientas activado globalmente.{Style.RESET_ALL}")
+    else:
+        print(f"{C_WARNING}{Style.BRIGHT}\nSistema de herramientas desactivado globalmente.{Style.RESET_ALL}")
+    return 0
+
+
+def web_config(args):
+    """Configuración segura de credenciales para búsqueda y extracción web (Tavily)."""
+    try:
+        if not getattr(args, "auth", None):
+            value = questionary.password("Ingresa tu API_KEY de Tavily:").ask()
+            if not value or not value.strip():
+                print(f"{C_WARNING}{Style.BRIGHT}\nOperación cancelada: no se ingresó ninguna clave.{Style.RESET_ALL}")
+                return 1
+            backend = set_secret("TAVILY_API_KEY", value)
+            backend_label = "llavero del sistema" if backend == "keyring" else "archivo local de secretos (.env)"
+            print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nCredenciales guardadas en {backend_label}.{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al guardar las credenciales: {e}{Style.RESET_ALL}")
+        return 1
+
+def max_iterations(args):
+    """Configuracion del numero maximo de iteraciones en llamadas a tools"""
+    try:
+        if not args.value:
+            print(f"\n{ansi_hex(CatppuccinMocha.GREEN)}Maximo de iteraciones actualmente: {ansi_hex(CatppuccinMocha.SAPPHIRE)}{get_config("max_iterations")}\n")
+            print(f"{C_WARNING}{Style.BRIGHT}No se ingreso un valor.{Style.RESET_ALL}")
+            return 1
+        write_config("max_iterations", int(args.value) or 5)
+        print(f"{ansi_hex(CatppuccinMocha.GREEN)}\nMaximo de iteraciones actualizado a {ansi_hex(CatppuccinMocha.SAPPHIRE)}{args.value}.{Style.RESET_ALL}")
+        return 0
+    except Exception as e:
+        print(f"{C_ERROR}{Style.BRIGHT}Error al cambiar el maximo de iteraciones: {e}{Style.RESET_ALL}")
+        return 1

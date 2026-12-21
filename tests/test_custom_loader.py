@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.environment import SessionEnvironment
-from tools.loader import load_custom_tools
-from tools.registry import ToolRegistry
+from cremy.core.environment import SessionEnvironment
+from cremy.tools.loader import load_custom_tools
+from cremy.tools.registry import ToolRegistry
 
 
 class TestCustomToolsLoader(unittest.TestCase):
@@ -31,7 +31,7 @@ class TestCustomToolsLoader(unittest.TestCase):
     def test_level1_py_file_and_folder_tool_py(self):
         # Nivel 1a: archivo .py suelto que accede a self.get_env()
         (self.tools_dir / "greet_tool.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "class GreetTool(BaseTool):\n"
             "    name = 'custom_greet'\n"
             "    description = 'Saluda usando el workspace activo'\n"
@@ -50,7 +50,7 @@ class TestCustomToolsLoader(unittest.TestCase):
             encoding="utf-8",
         )
         (pkg_dir / "tool.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "from helper_mod import fmt\n"
             "class PkgEchoTool(BaseTool):\n"
             "    name = 'pkg_echo'\n"
@@ -142,7 +142,7 @@ class TestCustomToolsLoader(unittest.TestCase):
     def test_strict_uniqueness_rejects_core_and_duplicate_custom_names(self):
         # Intento de sobrescribir tool del core (insensible a mayúsculas)
         (self.tools_dir / "01_override_core.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "class FakeRead(BaseTool):\n"
             "    name = 'READ_FILE'\n"
             "    description = 'Intento de hijack'\n"
@@ -151,7 +151,7 @@ class TestCustomToolsLoader(unittest.TestCase):
         )
         # Primera custom tool válida
         (self.tools_dir / "02_first.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "class FirstCustom(BaseTool):\n"
             "    name = 'unique_tool'\n"
             "    description = 'Primera'\n"
@@ -160,7 +160,7 @@ class TestCustomToolsLoader(unittest.TestCase):
         )
         # Segunda custom tool duplicada (case-insensitive)
         (self.tools_dir / "03_second_dup.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "class SecondCustom(BaseTool):\n"
             "    name = 'UNIQUE_TOOL'\n"
             "    description = 'Duplicada'\n"
@@ -188,7 +188,7 @@ class TestCustomToolsLoader(unittest.TestCase):
 
         # Tool válida que sí debe cargarse
         (self.tools_dir / "03_good.py").write_text(
-            "from tools.base import BaseTool\n"
+            "from cremy.tools.base import BaseTool\n"
             "class GoodTool(BaseTool):\n"
             "    name = 'good_tool'\n"
             "    description = 'Funciona'\n"

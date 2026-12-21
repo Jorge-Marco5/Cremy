@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = [
     "colorama==0.4.6",
     "halo==0.0.31",
-    "keyring>=25.7.0",
+    "keyring>=25.7.0; sys_platform == 'win32' or sys_platform == 'darwin'",
     "log-symbols==0.0.14",
     "markdown-it-py==4.2.0",
     "mdurl==0.1.2",
@@ -25,9 +25,18 @@ dependencies = [
     "termcolor==3.3.0",
 ]
 
+[project.optional-dependencies]
+keyring = ["keyring>=25.7.0"]
+
 [project.scripts]
-Cremy = "Cremy:main"
+cremy = "cremy.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.13.5,<0.14.0"]
-build-backend = "uv_build"
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

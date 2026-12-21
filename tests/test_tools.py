@@ -1,8 +1,8 @@
 import unittest
 import tempfile
 import os
-from tools.registry import ToolRegistry
-from tools.definitions import DateTimeTool, CalculatorTool, ReadFileTool, BashTool
+from cremy.tools.registry import ToolRegistry
+from cremy.tools.definitions import DateTimeTool, CalculatorTool, ReadFileTool, BashTool
 
 
 class TestTools(unittest.TestCase):
@@ -97,7 +97,7 @@ class TestTools(unittest.TestCase):
         self.assertFalse(self.registry.is_confirmation_required("execute_bash", cfg))
 
     def test_helpers_tool_config(self):
-        from utils.helpers import get_tools_config, update_tool_setting, toggle_tools_global
+        from cremy.utils.helpers import get_tools_config, update_tool_setting, toggle_tools_global
         cfg = get_tools_config()
         self.assertIn("tools", cfg)
         self.assertIn("calculator", cfg["tools"])

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 import json
 import argparse
-from core.chat_service import send_chat_request, clear_context, context, _build_messages_payload
+from cremy.core.chat_service import send_chat_request, clear_context, context, _build_messages_payload
 
 
 class TestChatServiceTools(unittest.TestCase):
@@ -23,16 +23,16 @@ class TestChatServiceTools(unittest.TestCase):
             },
             {"role": "tool", "content": '{"result": 4}'}
         ]
-        with patch("core.chat_service.get_config", return_value="System prompt"):
+        with patch("cremy.core.chat_service.get_config", return_value="System prompt"):
             payload = _build_messages_payload(test_context, supports_vision=False)
             self.assertEqual(len(payload), 4) # system + 3 messages
             self.assertEqual(payload[0]["role"], "system")
             self.assertEqual(payload[2]["tool_calls"][0]["function"]["name"], "calculator")
 
-    @patch("utils.helpers.get_tools_config")
-    @patch("core.chat_service.render_response")
-    @patch("core.chat_service.dataServices")
-    @patch("core.chat_service.get_config")
+    @patch("cremy.utils.helpers.get_tools_config")
+    @patch("cremy.core.chat_service.render_response")
+    @patch("cremy.core.chat_service.dataServices")
+    @patch("cremy.core.chat_service.get_config")
     def test_send_chat_request_tool_loop(self, mock_get_config, mock_dataservices, mock_render_response, mock_get_tools_cfg):
         mock_get_tools_cfg.return_value = {
             "enabled": True,
@@ -95,10 +95,10 @@ class TestChatServiceTools(unittest.TestCase):
         self.assertEqual(context[3]["role"], "assistant")
         self.assertIn("50", context[3]["content"])
 
-    @patch("utils.helpers.get_tools_config")
-    @patch("core.chat_service.render_response")
-    @patch("core.chat_service.dataServices")
-    @patch("core.chat_service.get_config")
+    @patch("cremy.utils.helpers.get_tools_config")
+    @patch("cremy.core.chat_service.render_response")
+    @patch("cremy.core.chat_service.dataServices")
+    @patch("cremy.core.chat_service.get_config")
     def test_send_chat_request_disabled_tool_blocked(self, mock_get_config, mock_dataservices, mock_render_response, mock_get_tools_cfg):
         mock_get_tools_cfg.return_value = {
             "enabled": True,

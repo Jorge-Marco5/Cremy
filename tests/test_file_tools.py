@@ -2,15 +2,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.environment import EnvironmentRules, SessionEnvironment
-from tools.definitions import (
+from cremy.core.environment import EnvironmentRules, SessionEnvironment
+from cremy.tools.definitions import (
     DeleteFileTool,
     EditFileTool,
     ListFilesTool,
     ReadFileTool,
     WriteFileTool,
 )
-from tools.registry import ToolRegistry
+from cremy.tools.registry import ToolRegistry
 
 
 class TestFileTools(unittest.TestCase):

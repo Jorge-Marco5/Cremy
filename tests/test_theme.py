@@ -1,6 +1,6 @@
 import unittest
 import re
-from gui.theme import (
+from cremy.gui.theme import (
     CatppuccinMocha,
     ansi_hex,
     C_RESET,
@@ -97,7 +97,7 @@ class TestTheme(unittest.TestCase):
     def test_render_banner_executes_cleanly(self):
         import io
         from unittest.mock import patch
-        from gui.render import render_banner
+        from cremy.gui.render import render_banner
 
         captured_out = io.StringIO()
         with patch("sys.stdout", captured_out):

@@ -5,14 +5,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core.chat_service import _build_messages_payload
-from core.command_service import CommandService
-from core.environment import EnvironmentManager, EnvironmentRules, SessionEnvironment
-from core.paths import migrate_legacy_files
-from persistence.db import DataService
-from tools.base import ToolExecutionError
-from tools.custom.run_sandbox2 import RunSandboxTool
-from tools.definitions.read_file_tool import ReadFileTool
+from cremy.core.chat_service import _build_messages_payload
+from cremy.core.command_service import CommandService
+from cremy.core.environment import EnvironmentManager, EnvironmentRules, SessionEnvironment
+from cremy.core.paths import migrate_legacy_files
+from cremy.persistence.db import DataService
+from cremy.tools.base import ToolExecutionError
+from cremy.tools.definitions.bash_tool import BashTool
+from cremy.tools.definitions.read_file_tool import ReadFileTool
 
 
 class TestEnvironments(unittest.TestCase):
@@ -123,7 +123,7 @@ class TestEnvironments(unittest.TestCase):
 
     def test_sandbox_tool_rejects_unlinked_project_and_excess_timeout(self):
         env = SessionEnvironment(conversation_uuid="conv-123", workspace_dir=self.ws_dir)
-        tool = RunSandboxTool()
+        tool = BashTool()
 
         res_no_proj = tool.run(_env=env, command="ls", target="project")
         self.assertFalse(res_no_proj["success"])
@@ -155,7 +155,7 @@ class TestEnvironments(unittest.TestCase):
 
     def test_db_persists_project_path_and_workspace_cleanup(self):
         db_file = self.root / "test.db"
-        with patch("persistence.db.file_path", db_file):
+        with patch("cremy.persistence.db.file_path", db_file):
             ds = DataService()
             try:
                 conv_id = ds.create_conversation("Chat con proyecto", model="qwen", project_path=str(self.proj_dir))
@@ -171,7 +171,7 @@ class TestEnvironments(unittest.TestCase):
         mgr = EnvironmentManager()
         ws_root = self.root / "workspaces"
         ws_root.mkdir()
-        with patch("core.environment.WORKSPACES_DIR", ws_root):
+        with patch("cremy.core.environment.WORKSPACES_DIR", ws_root):
             conv_ws = ws_root / "conv-del-1"
             conv_ws.mkdir()
             (conv_ws / "temp.txt").write_text("hi", encoding="utf-8")
@@ -179,7 +179,7 @@ class TestEnvironments(unittest.TestCase):
             self.assertFalse(conv_ws.exists())
 
     def test_slash_project_and_system_prompt_injection(self):
-        from core.environment import env_manager
+        from cremy.core.environment import env_manager
 
         prev = env_manager.get_current() if env_manager.has_active_environment() else None
         try:
@@ -196,7 +196,7 @@ class TestEnvironments(unittest.TestCase):
             self.assertEqual(env.project_dir, self.proj_dir.resolve())
 
             # Verificar inyección en system prompt
-            with patch("core.chat_service.get_config", return_value="Eres Cremy."):
+            with patch("cremy.core.chat_service.get_config", return_value="Eres Cremy."):
                 payload = _build_messages_payload([{"role": "user", "content": "hola"}], supports_vision=False)
                 self.assertEqual(payload[0]["role"], "system")
                 self.assertIn("[Entornos de trabajo disponibles]", payload[0]["content"])

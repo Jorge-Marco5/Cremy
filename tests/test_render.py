@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 from rich.console import Console
 
-from core.ollama_client import StreamEvent, iter_ollama_events
-from gui.render import (
+from cremy.core.ollama_client import StreamEvent, iter_ollama_events
+from cremy.gui.render import (
     _TailRenderable,
     render_conversation,
     render_event_stream,
@@ -151,9 +151,9 @@ class TestRenderModule(unittest.TestCase):
                 self.assertIn("Paso interno de razonamiento", output)
                 self.assertIn("Respuesta visible", output)
 
-    @patch("gui.render.save_usage")
-    @patch("gui.render.Halo")
-    @patch("gui.render.stream_ollama_chat")
+    @patch("cremy.gui.render.save_usage")
+    @patch("cremy.gui.render.Halo")
+    @patch("cremy.gui.render.stream_ollama_chat")
     def test_render_response_network_error_vs_render_error(
         self, mock_stream, mock_halo, mock_save_usage
     ):

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import core.vault as vault
+import cremy.core.vault as vault
 
 
 class TestVaultMultiplatform(unittest.TestCase):
@@ -18,9 +18,9 @@ class TestVaultMultiplatform(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_service_name_falls_back_to_app_name(self):
-        with patch("core.vault.get_config", return_value=None):
+        with patch("cremy.core.vault.get_config", return_value=None):
             self.assertEqual(vault.get_service_name(), "cremy")
-        with patch("core.vault.get_config", return_value="custom_cremy"):
+        with patch("cremy.core.vault.get_config", return_value="custom_cremy"):
             self.assertEqual(vault.get_service_name(), "custom_cremy")
 
     def test_keyring_primary_storage_and_retrieval(self):
@@ -32,7 +32,7 @@ class TestVaultMultiplatform(unittest.TestCase):
 
         with patch.object(vault, "keyring", fake_kr), \
              patch.object(vault, "SECRET_PATH", self.secret_file), \
-             patch("core.vault.get_config", return_value="cremy"), \
+             patch("cremy.core.vault.get_config", return_value="cremy"), \
              patch.dict(os.environ, {}, clear=True):
             backend = vault.set_secret("TAVILY_API_KEY", "tvly-123")
             self.assertEqual(backend, "keyring")
@@ -50,7 +50,7 @@ class TestVaultMultiplatform(unittest.TestCase):
 
         with patch.object(vault, "keyring", failing_kr), \
              patch.object(vault, "SECRET_PATH", self.secret_file), \
-             patch("core.vault.get_config", return_value=None), \
+             patch("cremy.core.vault.get_config", return_value=None), \
              patch.dict(os.environ, {}, clear=True):
             backend = vault.set_secret("TAVILY_API_KEY", "tvly-fallback-1")
             self.assertEqual(backend, "env_file")

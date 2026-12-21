@@ -7,15 +7,15 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from core.environment import EnvironmentRules, SandboxRules, SessionEnvironment
-from tools.definitions import BashTool, WebExtractionTool, WebSearchTool
-from tools.definitions.bash_tool import (
+from cremy.core.environment import EnvironmentRules, SandboxRules, SessionEnvironment
+from cremy.tools.definitions import BashTool, WebExtractionTool, WebSearchTool
+from cremy.tools.definitions.bash_tool import (
     _build_restricted_env,
     _build_shell_argv,
     detect_platform_shell,
 )
-from tools.definitions.web_search_tool import resolve_tavily_api_key
-from tools.registry import ToolRegistry
+from cremy.tools.definitions.web_search_tool import resolve_tavily_api_key
+from cremy.tools.registry import ToolRegistry
 
 
 class TestBashAndWebDefaultTools(unittest.TestCase):
@@ -75,7 +75,7 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         env = SessionEnvironment(conversation_uuid="conv-bash-2", workspace_dir=self.ws_dir, rules=rules)
         tool = BashTool()
 
-        with patch("tools.definitions.bash_tool.shutil.which", side_effect=lambda name: None if name == "bwrap" else "/bin/bash"):
+        with patch("cremy.tools.definitions.bash_tool.shutil.which", side_effect=lambda name: None if name == "bwrap" else "/bin/bash"):
             res = tool.run(_env=env, command="echo hi")
             self.assertFalse(res["success"])
             self.assertEqual(res["error_type"], "ToolExecutionError")
@@ -109,8 +109,8 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         self.assertIn(str(self.proj_dir), argv_net)
 
     def test_windows_shell_detection_argv_and_clean_env(self):
-        with patch("tools.definitions.bash_tool.os.name", "nt"), \
-             patch("tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" if c == "pwsh" else None):
+        with patch("cremy.tools.definitions.bash_tool.os.name", "nt"), \
+             patch("cremy.tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" if c == "pwsh" else None):
             kind, path = detect_platform_shell()
             self.assertEqual(kind, "pwsh")
             self.assertIn("pwsh.exe", path)
@@ -152,8 +152,8 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
         env = SessionEnvironment(conversation_uuid="conv-win", workspace_dir=self.ws_dir, rules=rules)
         tool = BashTool()
 
-        with patch("tools.definitions.bash_tool.os.name", "nt"), \
-             patch("tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "powershell.exe" if c == "powershell" else None):
+        with patch("cremy.tools.definitions.bash_tool.os.name", "nt"), \
+             patch("cremy.tools.definitions.bash_tool.shutil.which", side_effect=lambda c: "powershell.exe" if c == "powershell" else None):
             res = tool.run(_env=env, command="Get-Location")
             self.assertFalse(res["success"])
             self.assertEqual(res["error_type"], "ToolExecutionError")
@@ -168,12 +168,12 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
             self.assertEqual(resolve_tavily_api_key(), "key-env")
 
         with patch.dict(os.environ, {"TAVILY_API_KEY": ""}, clear=False), \
-             patch("tools.definitions.web_search_tool.get_secret", return_value="key-vault"):
+             patch("cremy.tools.definitions.web_search_tool.get_secret", return_value="key-vault"):
             self.assertEqual(resolve_tavily_api_key(), "key-vault")
 
         with patch.dict(os.environ, {"TAVILY_API_KEY": ""}, clear=False), \
-             patch("tools.definitions.web_search_tool.get_secret", return_value=None), \
-             patch("tools.definitions.web_search_tool.get_config", return_value="key-cfg"):
+             patch("cremy.tools.definitions.web_search_tool.get_secret", return_value=None), \
+             patch("cremy.tools.definitions.web_search_tool.get_config", return_value="key-cfg"):
             self.assertEqual(resolve_tavily_api_key(), "key-cfg")
 
     def test_web_search_success_and_errors(self):
@@ -181,8 +181,8 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
 
         # Sin API key
         with patch.dict(os.environ, {"TAVILY_API_KEY": ""}, clear=False), \
-             patch("tools.definitions.web_search_tool.get_secret", return_value=None), \
-             patch("tools.definitions.web_search_tool.get_config", return_value=None):
+             patch("cremy.tools.definitions.web_search_tool.get_secret", return_value=None), \
+             patch("cremy.tools.definitions.web_search_tool.get_config", return_value=None):
             res_no_key = tool.run(query="python")
             self.assertFalse(res_no_key["success"])
             self.assertEqual(res_no_key["error_type"], "ToolExecutionError")

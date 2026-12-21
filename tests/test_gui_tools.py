@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 from io import StringIO
-from gui.tools_view import render_tool_call_request, ask_tool_confirmation, render_tool_result
+from cremy.gui.tools_view import render_tool_call_request, ask_tool_confirmation, render_tool_result
 
 
 class TestGuiTools(unittest.TestCase):

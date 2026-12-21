@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import patch, MagicMock
 import argparse
-from core.command_service import CommandService, command_service
-from core.core_service import instant_req, handle_interactive_chat_turn
-from tools.definitions import CalculatorTool, DateTimeTool, ReadFileTool, BashTool
+from cremy.core.command_service import CommandService, command_service
+from cremy.core.core_service import instant_req, handle_interactive_chat_turn
+from cremy.tools.definitions import CalculatorTool, DateTimeTool, ReadFileTool, BashTool
 
 
 class TestCommandService(unittest.TestCase):
@@ -110,9 +110,9 @@ class TestCommandService(unittest.TestCase):
         self.assertIn("division by zero", prompt)
         self.assertIn("Informa al usuario sobre el inconveniente", prompt)
 
-    @patch("core.command_service.get_tools_config")
-    @patch("tools.registry.registry.execute_tool")
-    @patch("gui.tools_view.render_tool_result")
+    @patch("cremy.core.command_service.get_tools_config")
+    @patch("cremy.tools.registry.registry.execute_tool")
+    @patch("cremy.gui.tools_view.render_tool_result")
     def test_execute_manual_tool_success(self, mock_render, mock_exec, mock_get_cfg):
         mock_get_cfg.return_value = {
             "enabled": True,
@@ -128,8 +128,8 @@ class TestCommandService(unittest.TestCase):
         self.assertEqual(res["result"]["result"], 42)
         mock_render.assert_called_once()
 
-    @patch("core.command_service.get_tools_config")
-    @patch("gui.tools_view.ask_tool_confirmation", return_value=False)
+    @patch("cremy.core.command_service.get_tools_config")
+    @patch("cremy.gui.tools_view.ask_tool_confirmation", return_value=False)
     def test_execute_manual_tool_cancelled(self, mock_ask_confirm, mock_get_cfg):
         mock_get_cfg.return_value = {
             "enabled": True,
@@ -149,7 +149,7 @@ class TestCommandService(unittest.TestCase):
         self.assertTrue(result.should_exit)
         self.assertTrue(result.should_skip_model)
 
-    @patch("core.chat_service.clear_context")
+    @patch("cremy.core.chat_service.clear_context")
     def test_handle_session_command_clear(self, mock_clear_context):
         args = argparse.Namespace()
         result = self.cmd_svc.handle_session_command("clear", "", args)
@@ -165,7 +165,7 @@ class TestCommandService(unittest.TestCase):
         self.assertEqual(args.model, "llama3.2:3b")
         self.assertTrue(result.should_skip_model)
 
-    @patch("core.command_service.CommandService.show_help")
+    @patch("cremy.core.command_service.CommandService.show_help")
     def test_handle_session_command_help(self, mock_show_help):
         args = argparse.Namespace()
         result = self.cmd_svc.handle_session_command("help", "", args)
@@ -176,7 +176,7 @@ class TestCommandService(unittest.TestCase):
 
 class TestCoreServiceCommandIntegration(unittest.TestCase):
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_instant_req_with_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace(text="/calc 10 + 20")
@@ -189,15 +189,15 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertIn("[Herramienta ejecutada manualmente: calculator]", user_input_arg)
         self.assertIn('"result": 30', user_input_arg)
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_instant_req_with_session_command_help(self, mock_send_req):
         args = argparse.Namespace(text="/help")
-        with patch("core.command_service.command_service.show_help"):
+        with patch("cremy.core.command_service.command_service.show_help"):
             exit_code = instant_req(args)
             self.assertEqual(exit_code, 0)
             mock_send_req.assert_not_called()
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_handle_interactive_chat_turn_normal_text(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -207,7 +207,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_send_req.assert_called_once_with(args, user_input="Hola asistente")
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_handle_interactive_chat_turn_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -219,7 +219,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         user_input_arg = mock_send_req.call_args[1].get("user_input")
         self.assertIn('"result": 25', user_input_arg)
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_handle_interactive_chat_turn_image_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -229,7 +229,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_send_req.assert_called_once_with(args, user_input="¿Qué hay aquí?", images=["test.png"])
 
-    @patch("core.core_service.send_chat_request")
+    @patch("cremy.core.core_service.send_chat_request")
     def test_handle_interactive_chat_turn_image_without_path(self, mock_send_req):
         args = argparse.Namespace()
         should_continue, code = handle_interactive_chat_turn("/image", args)
