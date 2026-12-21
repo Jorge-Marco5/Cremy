@@ -16,10 +16,15 @@ ensure_app_dirs()
 migrate_legacy_files()
 
 try:
+    from tools.loader import load_custom_tools
+    load_custom_tools()
+except Exception:
+    pass
+
+try:
     from extensions import init_tools
     init_tools()
-except Exception as e:
-    #print(e)
+except Exception:
     pass
 
 default_data = {

@@ -350,6 +350,7 @@ def show_env(args=None):
     table_paths.add_row("Configuración", paths["config_file"])
     table_paths.add_row("Base de datos", paths["database_file"])
     table_paths.add_row("Workspaces", paths["workspaces_dir"])
+    table_paths.add_row("Tools personalizadas", paths["custom_tools_dir"])
     table_paths.add_row("Caché efímero", paths["ephemeral_dir"])
 
     table_rules = Table(
@@ -688,6 +689,7 @@ def show_tools(args):
         show_lines=False
     )
     table.add_column("Herramienta", style=f"bold {CatppuccinMocha.TEAL}", min_width=20)
+    table.add_column("Origen", justify="center")
     table.add_column("Estado", justify="center")
     table.add_column("Confirmación", justify="center")
     table.add_column("Descripción", justify="left")
@@ -696,18 +698,42 @@ def show_tools(args):
         tool_cfg = tools_settings.get(tool.name, {})
         is_enabled = tool_cfg.get("enabled", tool.enabled_by_default)
         needs_confirm = tool_cfg.get("require_confirmation", tool.require_confirmation)
+        source = getattr(tool, "source", "core")
+
+        if source == "core":
+            source_str = f"[{CatppuccinMocha.BLUE}]core[/]"
+        elif source == "custom-subprocess":
+            source_str = f"[{CatppuccinMocha.MAUVE}]custom-isolated[/]"
+        else:
+            source_str = f"[{CatppuccinMocha.PEACH}]custom[/]"
 
         enabled_str = f"[bold {CatppuccinMocha.GREEN}]Activada[/]" if is_enabled else f"[bold {CatppuccinMocha.RED}]Desactivada[/]"
         confirm_str = f"[{CatppuccinMocha.YELLOW}]Requerida[/]" if needs_confirm else f"[{CatppuccinMocha.TEAL}]Automática[/]"
 
         table.add_row(
             f"[bold {CatppuccinMocha.TEAL}]{tool.name}[/]",
+            source_str,
             enabled_str,
             confirm_str,
             tool.description
         )
 
     console.print(table)
+
+    from tools.loader import get_last_load_report
+    load_report = get_last_load_report()
+    if load_report.errors:
+        from rich.panel import Panel
+        err_lines = [f"• [bold]{err.source_path}[/]: {err.reason}" for err in load_report.errors]
+        console.print()
+        console.print(
+            Panel(
+                "\n".join(err_lines),
+                title=f"[bold {CatppuccinMocha.YELLOW}]Advertencias al cargar custom tools[/]",
+                border_style=CatppuccinMocha.YELLOW,
+                expand=False,
+            )
+        )
     print(f"\n{C_WARNING}Tip:{C_RESET}")
     print(f"  • Activar/desactivar: {C_INFO}python main.py enable_tool -t <nombre>{C_RESET} / {C_INFO}disable_tool -t <nombre>{C_RESET}")
     print(f"  • Cambiar confirmación: {C_INFO}python main.py tool_confirm -t <nombre> -v <true/false>{C_RESET}")
