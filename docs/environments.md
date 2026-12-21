@@ -195,7 +195,7 @@ Todas las clases que heredan de [`BaseTool`](../tools/base.py) reciben acceso au
 
 ```python
 from typing import Any, Dict
-from tools.base import BaseTool, ToolExecutionError
+from cremy.tools.base import BaseTool, ToolExecutionError
 
 class WriteWorkspaceFileTool(BaseTool):
     name = "write_file"

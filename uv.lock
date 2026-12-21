@@ -278,7 +278,7 @@ source = { editable = "." }
 dependencies = [
     { name = "colorama" },
     { name = "halo" },
-    { name = "keyring" },
+    { name = "keyring", marker = "sys_platform == 'darwin' or sys_platform == 'win32'" },
     { name = "log-symbols" },
     { name = "markdown-it-py" },
     { name = "mdurl" },
@@ -294,11 +294,17 @@ dependencies = [
     { name = "termcolor" },
 ]
 
+[package.optional-dependencies]
+keyring = [
+    { name = "keyring" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "colorama", specifier = "==0.4.6" },
     { name = "halo", specifier = "==0.0.31" },
-    { name = "keyring", specifier = ">=25.7.0" },
+    { name = "keyring", marker = "sys_platform == 'darwin' or sys_platform == 'win32'", specifier = ">=25.7.0" },
+    { name = "keyring", marker = "extra == 'keyring'", specifier = ">=25.7.0" },
     { name = "log-symbols", specifier = "==0.0.14" },
     { name = "markdown-it-py", specifier = "==4.2.0" },
     { name = "mdurl", specifier = "==0.1.2" },
@@ -312,6 +318,7 @@ requires-dist = [
     { name = "spinners", specifier = "==0.0.24" },
     { name = "termcolor", specifier = "==3.3.0" },
 ]
+provides-extras = ["keyring"]
 
 [[package]]
 name = "cryptography"

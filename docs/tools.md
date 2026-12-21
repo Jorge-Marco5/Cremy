@@ -278,8 +278,8 @@ Ideal cuando tu herramienta solo usa la biblioteca estándar de Python o utilida
 
 ```python
 from typing import Any, Dict
-from tools.base import BaseTool, ToolExecutionError
-from core.vault import get_secret
+from cremy.tools.base import BaseTool, ToolExecutionError
+from cremy.core.vault import get_secret
 
 
 class MiHerramientaTool(BaseTool):
