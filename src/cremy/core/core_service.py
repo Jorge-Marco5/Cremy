@@ -46,12 +46,25 @@ init(autoreset=True)
 dataservice = DataService()
 
 
+def _ask_prompt(message: str):
+    """Solicita entrada interactiva con autocompletado y meta_information sincronizados."""
+    detailed = command_service.list_detailed_commands()
+    return questionary.autocomplete(
+        message,
+        choices=list(detailed.keys()),
+        qmark=">",
+        meta_information=detailed,
+        complete_while_typing=True,
+        style=QUESTIONARY_MOCHA_STYLE,
+    ).ask()
+
+
 def instant_req(args):
     """
     Realizar una pregunta rapida a Ollama, soportando comandos /command de herramientas y sesión.
     """
     if not getattr(args, "text", None):
-        req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        req = _ask_prompt("Haz una pregunta: ")
         args.text = req
     else:
         req = args.text
@@ -93,7 +106,7 @@ def instant_req(args):
                 if attached_images:
                     return send_chat_request(args, user_input=prompt_to_send, images=attached_images)
                 else:
-                    return send_chat_request(args, user_input=dispatch_res.enriched_prompt)
+                    return send_chat_request(args, user_input=f"{dispatch_res.enriched_prompt}, {req}")
             if dispatch_res.handled:
                 return dispatch_res.exit_code
 
@@ -170,7 +183,7 @@ def chat(args):
         print(f'Project: {validated_project_path}')
 
     if not getattr(args, "text", None):
-        req = questionary.autocomplete("Haz una pregunta: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        req = _ask_prompt("Haz una pregunta: ")
         args.text = req
     else:
         req = args.text
@@ -211,7 +224,7 @@ def chat(args):
         if attached_images:
             exit_code = send_chat_request(args, user_input=prompt, images=attached_images)
         else:
-            exit_code = send_chat_request(args, user_input=initial_prompt)
+            exit_code = send_chat_request(args, user_input=f"{initial_prompt}")
     else:
         name = "Nuevo Chat"
         model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
@@ -224,7 +237,7 @@ def chat(args):
         exit_code = 0
 
     while exit_code == 0:
-        req = questionary.autocomplete("Usuario: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        req = _ask_prompt("Usuario: ")
         should_continue, exit_code = handle_interactive_chat_turn(req, args)
         if not should_continue:
             break
@@ -307,7 +320,7 @@ def continue_chat(args):
     exit_code = 0
 
     while exit_code == 0:
-        req = questionary.autocomplete("Usuario: ", choices=command_service.list_all_commands, complete_while_typing=True, style=QUESTIONARY_MOCHA_STYLE).ask()
+        req = _ask_prompt("Usuario: ")
         should_continue, exit_code = handle_interactive_chat_turn(req, args)
         if not should_continue:
             break

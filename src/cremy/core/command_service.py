@@ -45,6 +45,7 @@ class CommandService:
         "model": "Muestra o cambia temporalmente el modelo activo en la sesión.",
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
         "exit": "Termina la sesión interactiva.",
+        "plan": "Planifica con cuidado antes de realizar una tarea.",
     }
 
     def is_command(self, text: Optional[str]) -> bool:
@@ -60,19 +61,33 @@ class CommandService:
             return True
         return False
     
-    def list_all_commands(self):
-        """Obtiene la lista completa de todos los comandos del sistema"""
-        list_tools = []
+    def list_all_commands(self)->List[str]:
+        """Retorna la lista ordenada y sin duplicados de todos los comandos disponibles."""
+        return list(self.list_detailed_commands().keys())
 
-        for cmd, desc in command_service.SESSION_COMMANDS.items():
-            list_tools.append(f"/{cmd}")
+    def list_detailed_commands(self, max_desc_len: int = 75) -> Dict[str, str]:
+        """Retorna un diccionario { '/comando': '(tipo) descripción corta' } para autocomplete."""
+        details: Dict[str, str] = {}
+
+        def _short(text: str) -> str:
+            clean = " ".join(str(text or "").split())
+            return clean if len(clean) <= max_desc_len else f"{clean[:max_desc_len - 3]}..."
+
+        for cmd, desc in self.SESSION_COMMANDS.items():
+            details[f"/{cmd}"] = f"(cmd) {_short(desc)}"
 
         for tool in registry.list_tools():
-            aliases = getattr(tool, "aliases", [])
-            for a in aliases:
-                list_tools.append(f"/{a}")
+            short_desc = _short(tool.description)
+            candidates = [tool.name, *getattr(tool, "aliases", [])]
+            for entry in candidates:
+                clean_entry = str(entry).strip()
+                if not clean_entry:
+                    continue
+                key = f"/{clean_entry}"
+                if key not in details:
+                    details[key] = f"(tool) {short_desc}"
 
-        return list_tools
+        return details
 
     def parse_command_input(self, raw_input: str) -> Tuple[str, str, Optional[str]]:
         """Parsea la entrada del usuario extrayendo:
@@ -416,6 +431,9 @@ class CommandService:
                 print(f"\n{C_INFO}Modelo activo actualmente: {C_SUCCESS}{current_model}{C_RESET}")
                 print(f"{C_WARNING}Tip: Cambia el modelo temporalmente con: {C_INFO}/model <nombre>{C_RESET}\n")
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "plan":
+            return CommandDispatchResult(is_command=True, handled=True, enriched_prompt="Planifica con cuidado antes de realizar una tarea.", should_skip_model=False)
 
         return CommandDispatchResult(is_command=True, handled=False)
 

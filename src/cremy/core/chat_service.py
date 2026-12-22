@@ -14,7 +14,7 @@ from cremy.gui.theme import (
 )
 
 dataServices = DataService()
-# El historial del chat es un estado de la sesión, debe vivir aquí.
+
 context = []
 
 def clear_context():
