@@ -1,10 +1,57 @@
 import json
 import urllib.error
 import urllib.request
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from cremy.tools.base import BaseTool, ToolExecutionError
 from cremy.tools.definitions.web_search_tool import resolve_tavily_api_key
+
+
+def _normalize_urls(raw_urls: Any) -> List[str]:
+    """Normaliza 'urls' (str, JSON-array en str, separadas por coma o list/tuple) a List[str]."""
+    if raw_urls is None:
+        raise ValueError("No se proporcionaron enlaces en 'urls' para extraer contenido.")
+
+    items: List[str] = []
+
+    if isinstance(raw_urls, str):
+        cleaned = raw_urls.strip()
+        if not cleaned:
+            raise ValueError("No se proporcionaron enlaces en 'urls' para extraer contenido.")
+
+        if cleaned.startswith("[") and cleaned.endswith("]"):
+            try:
+                parsed = json.loads(cleaned)
+                if isinstance(parsed, list):
+                    return _normalize_urls(parsed)
+            except json.JSONDecodeError:
+                pass
+
+        items = [part.strip() for part in cleaned.replace("\n", ",").split(",") if part.strip()]
+
+    elif isinstance(raw_urls, (list, tuple)):
+        for entry in raw_urls:
+            if not isinstance(entry, str) or not entry.strip():
+                raise ValueError("Cada elemento de 'urls' debe ser una URL válida en formato texto.")
+            items.append(entry.strip())
+    else:
+        raise ValueError(
+            f"Tipo inválido para 'urls': {type(raw_urls).__name__}. Se esperaba string o lista de strings."
+        )
+
+    if not items:
+        raise ValueError("No se proporcionaron enlaces válidos en 'urls'.")
+    if len(items) > 20:
+        raise ValueError("Se permiten como máximo 20 URLs por solicitud.")
+
+    deduped: List[str] = []
+    for url in items:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError(f"URL inválida '{url}': debe comenzar con 'http://' o 'https://'.")
+        if url not in deduped:
+            deduped.append(url)
+
+    return deduped
 
 
 class WebExtractionTool(BaseTool):
@@ -73,19 +120,13 @@ class WebExtractionTool(BaseTool):
     enabled_by_default = True
 
     def execute(self, **kwargs) -> Dict[str, Any]:
-        urls = kwargs.get("urls")
+        urls = _normalize_urls(kwargs.get("urls"))
         query = kwargs.get("query")
         chunks_per_source = kwargs.get("chunks_per_source")
         include_images = bool(kwargs.get("include_images", False))
         include_published_date = bool(kwargs.get("include_published_date", False))
         fmt = str(kwargs.get("format") or "markdown").strip().lower()
         timeout = kwargs.get("timeout")
-
-        if not urls:
-            raise ValueError("No se proporcionaron enlaces en 'urls' para extraer contenido.")
-
-        if isinstance(urls, list) and len(urls) > 20:
-            raise ValueError("Se permiten como máximo 20 URLs por solicitud.")
 
         chunks_per_source = 3 if chunks_per_source is None else int(chunks_per_source)
         api_key = resolve_tavily_api_key()
