@@ -568,7 +568,7 @@ def select_conversation():
         for conversation in conversations
     ]
 
-    uuid = questionary.select("Selecciona un modelo:", choices=choices).ask()
+    uuid = questionary.select("Selecciona un modelo:", choices=choices, style=QUESTIONARY_MOCHA_STYLE,).ask()
 
     return uuid
 
