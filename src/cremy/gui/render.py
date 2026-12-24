@@ -392,7 +392,8 @@ def render_conversation(
             raw_tools = message[5] if len(message) > 5 else None
 
             if role == "user":
-                print(f"\n{C_USER}Usuario:{C_RESET}")
+                print(f"{ansi_hex(CatppuccinMocha.SURFACE1)}────────────────────────────────────────────────────────────{C_RESET}")
+                print(f"{ansi_hex(CatppuccinMocha.SAPPHIRE)}❯ {C_RESET}{C_USER}Usuario:{C_RESET}")
                 if raw_imgs:
                     try:
                         raw_list = json.loads(raw_imgs) if isinstance(raw_imgs, str) else raw_imgs
@@ -404,7 +405,7 @@ def render_conversation(
                 if content:
                     render_static_message(content, target_console)
             elif role == "tool":
-                print(f"\n{C_TOOL}Herramienta (Resultado):{C_RESET}")
+                print(f"\n{ansi_hex(CatppuccinMocha.SKY)}❯ {C_RESET}{C_TOOL}Herramienta (Resultado):{C_RESET}")
                 try:
                     tool_json = json.loads(content)
                     syntax = Syntax(
@@ -417,7 +418,7 @@ def render_conversation(
                 except Exception:
                     render_static_message(content, target_console)
             else:
-                print(f"\n{C_ASSISTANT}Asistente:{C_RESET}")
+                print(f"\n{ansi_hex(CatppuccinMocha.PINK)}❯ {C_RESET}{C_ASSISTANT}Asistente:{C_RESET}")
                 if raw_tools:
                     try:
                         parsed_tools = json.loads(raw_tools) if isinstance(raw_tools, str) else raw_tools

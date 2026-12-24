@@ -96,7 +96,7 @@ class CommandService:
         3. La instrucción opcional para el modelo LLM (después de '--')
         """
         stripped = raw_input.strip()
-        if stripped.startswith("/"):
+        if stripped.startswith("/") or stripped.startswith("!"):
             stripped = stripped[1:]
 
         user_prompt: Optional[str] = None
@@ -201,7 +201,8 @@ class CommandService:
     def execute_manual_tool(
         self,
         tool: BaseTool,
-        args_dict: Dict[str, Any]
+        args_dict: Dict[str, Any],
+        render: bool = True
     ) -> Tuple[bool, Dict[str, Any], bool]:
         """Ejecuta manualmente una herramienta validando estado y confirmación interactiva.
         Retorna (success, resultado_dict, fue_cancelado_por_usuario).
@@ -244,7 +245,8 @@ class CommandService:
         )
         is_err = not exec_res.get("success", False)
         res_display = exec_res.get("result") if not is_err else exec_res.get("error")
-        render_tool_result(tool.name, res_display, is_error=is_err)
+        if render:
+            render_tool_result(tool.name, res_display, is_error=is_err)
 
         return exec_res.get("success", False), exec_res, False
 

@@ -244,6 +244,56 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertFalse(should_continue)
         self.assertEqual(code, 0)
 
+    def test_handle_interactive_chat_turn_none_exits_cleanly(self):
+        args = argparse.Namespace()
+        should_continue, code = handle_interactive_chat_turn(None, args)
+        self.assertFalse(should_continue)
+        self.assertEqual(code, 0)
+
+    @patch("cremy.core.core_service.command_service.execute_manual_tool")
+    def test_handle_interactive_chat_turn_bang_shortcut(self, mock_exec):
+        args = argparse.Namespace()
+
+        # 1. '!' vacío no invoca execute_bash
+        should_continue, code = handle_interactive_chat_turn("!", args)
+        self.assertTrue(should_continue)
+        self.assertEqual(code, 0)
+        mock_exec.assert_not_called()
+
+        # 2. Comando con '=' se pasa intacto sin romperse y respeta prefijo !proj
+        mock_exec.return_value = (
+            True,
+            {"success": True, "result": {"stdout": "ok\n", "stderr": "", "exit_code": 0, "target": "project", "isolation": "restricted", "workdir": "/tmp"}},
+            False,
+        )
+        should_continue, code = handle_interactive_chat_turn('!proj python -c "x=1; print(x)"', args)
+        self.assertTrue(should_continue)
+        self.assertEqual(code, 0)
+        called_args = mock_exec.call_args[0][1]
+        self.assertEqual(called_args["command"], 'python -c "x=1; print(x)"')
+        self.assertEqual(called_args["target"], "project")
+
+        # 3. Error de herramienta (sin clave 'result') no lanza KeyError ni corta el chat
+        mock_exec.return_value = (False, {"error": "La herramienta está desactivada."}, False)
+        should_continue, code = handle_interactive_chat_turn("!ls -la", args)
+        self.assertTrue(should_continue)
+        self.assertEqual(code, 0)
+
+    def test_prompt_history_reset_dedup_and_order(self):
+        import cremy.core.core_service as cs
+
+        cs._reset_prompt_history()
+        self.assertEqual(cs.historial.get_strings(), [])
+
+        cs._record_prompt_history("primer mensaje")
+        cs._record_prompt_history("primer mensaje")  # duplicado consecutivo ignorado
+        cs._record_prompt_history("   ")              # vacío ignorado
+        cs._record_prompt_history("segundo mensaje")
+
+        self.assertEqual(cs.historial.get_strings(), ["primer mensaje", "segundo mensaje"])
+        # load_history_strings devuelve primero el más reciente (flecha Arriba)
+        self.assertEqual(list(cs.historial.load_history_strings()), ["segundo mensaje", "primer mensaje"])
+
 
 if __name__ == "__main__":
     unittest.main()

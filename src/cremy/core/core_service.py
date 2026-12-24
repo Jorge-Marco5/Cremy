@@ -2,6 +2,7 @@ from rich.markdown import Markdown
 from rich.live import Live
 from rich.syntax import Syntax
 from rich.table import Table
+from rich.console import Console, Group
 import urllib.request
 import urllib.error
 import json
@@ -12,6 +13,10 @@ from colorama import init, Fore, Style
 import questionary
 from questionary import Choice
 from prompt_toolkit.shortcuts import CompleteStyle
+from prompt_toolkit.history import InMemoryHistory, FileHistory
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.filters import has_completions
+
 from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from cremy.utils.format_time import format_duration
 from cremy.core.chat_service import send_chat_request, clear_context, context
@@ -19,12 +24,14 @@ from cremy.core.environment import EnvironmentRules, env_manager
 from cremy.core.paths import get_app_paths_summary
 from cremy.gui.render import render_message
 from cremy.persistence.db import DataService
-from cremy.gui.render import render_conversation, render_banner
+from cremy.gui.render import render_conversation, render_banner, render_static_message
 from cremy.core.command_service import command_service
 from cremy.core.vault import set_secret
 from cremy.tools.registry import registry
+from cremy.gui.tools_view import render_tool_result
 from cremy.gui.theme import (
     CatppuccinMocha,
+    CatppuccinMochaPygmentsStyle,
     C_ASSISTANT,
     C_ERROR,
     C_INFO,
@@ -40,22 +47,65 @@ from cremy.gui.theme import (
     ansi_hex
 )
 
-
 init(autoreset=True)
 
 dataservice = DataService()
 
+historial = InMemoryHistory() 
+kb = KeyBindings()
+
+
+def _reset_prompt_history() -> None:
+    """Reinicia el historial en memoria del prompt para una nueva sesión de chat."""
+    global historial
+    historial = InMemoryHistory()
+
+
+def _record_prompt_history(text) -> None:
+    """Agrega una entrada al historial en memoria evitando vacíos y duplicados consecutivos."""
+    if not isinstance(text, str):
+        return
+    cleaned = text.strip()
+    if not cleaned:
+        return
+    existing = historial.get_strings()
+    if existing and existing[-1] == cleaned:
+        return
+    historial.append_string(cleaned)
+
+@kb.add("up")
+def _(event):
+    buff = event.current_buffer
+    if buff.complete_state:
+        # Si el menú de sugerencias está abierto, sube en las opciones
+        buff.complete_previous()
+    else:
+        # Si está cerrado, navega hacia atrás en el historial
+        buff.history_backward()
+
+@kb.add("down")
+def _(event):
+    buff = event.current_buffer
+    if buff.complete_state:
+        # Si el menú está abierto, baja en las opciones
+        buff.complete_next()
+    else:
+        # Si está cerrado, navega hacia adelante en el historial
+        buff.history_forward()
 
 def _ask_prompt(message: str):
     """Solicita entrada interactiva con autocompletado y meta_information sincronizados."""
     detailed = command_service.list_detailed_commands()
+    print(f"{ansi_hex(CatppuccinMocha.SURFACE1)}────────────────────────────────────────────────────────────{C_RESET}")
     return questionary.autocomplete(
         message,
         choices=list(detailed.keys()),
-        qmark=">",
+        qmark="❯",
         meta_information=detailed,
         complete_while_typing=True,
         style=QUESTIONARY_MOCHA_STYLE,
+        history=historial,
+        key_bindings=kb,
     ).ask()
 
 
@@ -72,6 +122,8 @@ def instant_req(args):
         print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
         return 1
 
+    _record_prompt_history(args.text)
+
     args.uuid = None
     project_arg = getattr(args, "project", None)
     prev_env = env_manager.get_current() if env_manager.has_active_environment() else None
@@ -85,6 +137,9 @@ def instant_req(args):
         stripped = req.strip()
         if not stripped:
             return 0
+
+        if stripped.startswith("!"):
+            return _run_shell_shortcut(stripped[1:])
 
         # Soporte para comandos de imagen interactiva (/image o /img)
         if stripped.startswith(("/image", "/img")):
@@ -119,14 +174,97 @@ def instant_req(args):
     finally:
         env_manager.set_current(prev_env)
 
+def _run_shell_shortcut(raw_cmd: str) -> int:
+    """Ejecuta un comando rápido prefijado con '!' sobre el entorno activo ('project' o 'workspace').
+    Soporta prefijos opcionales '!ws <cmd>' y '!proj <cmd>'.
+    """
+    cleaned = (raw_cmd or "").strip()
+    if not cleaned:
+        print(f"{C_WARNING}Uso: {C_INFO}!<comando>{C_RESET} {C_MUTED}(opcional: !ws <cmd> o !proj <cmd>){C_RESET}")
+        return 0
+
+    target = None
+    command_str = cleaned
+    if cleaned.startswith("ws "):
+        target = "workspace"
+        command_str = cleaned[3:].strip()
+    elif cleaned.startswith("proj "):
+        target = "project"
+        command_str = cleaned[5:].strip()
+
+    if not command_str:
+        print(f"{C_WARNING}Uso: {C_INFO}!<comando>{C_RESET} {C_MUTED}(opcional: !ws <cmd> o !proj <cmd>){C_RESET}")
+        return 0
+
+    if target is None:
+        active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+        target = "project" if (active_env and active_env.project_dir) else "workspace"
+
+    tool = command_service.find_tool_by_command("execute_bash")
+    if not tool:
+        print(f"{C_ERROR}Error: La herramienta 'execute_bash' no está registrada.{C_RESET}")
+        return 0
+
+    parsed_args = {"command": command_str, "target": target}
+    success, exec_res, was_cancelled = command_service.execute_manual_tool(tool, parsed_args, render=False)
+    if was_cancelled:
+        return 0
+
+    if not success:
+        err_msg = exec_res.get("error") or "Error desconocido al ejecutar el comando."
+        print(f"\n{C_ERROR}Error al ejecutar '!{command_str}': {err_msg}{C_RESET}\n")
+        return 0
+
+    result = exec_res.get("result")
+    if not isinstance(result, dict):
+        console.print(Markdown(f"```text\n{result}\n```", code_theme=CatppuccinMochaPygmentsStyle))
+        return 0
+
+    stdout_text = str(result.get("stdout") or "").rstrip()
+    stderr_text = str(result.get("stderr") or "").rstrip()
+    timeout_err = result.get("error")
+    exit_code = result.get("exit_code", 0)
+    used_target = result.get("target", target)
+    isolation = result.get("isolation", "")
+    workdir = result.get("workdir", "")
+
+    header_bits = [used_target]
+    if isolation:
+        header_bits.append(isolation)
+    print(f"{C_MUTED}[{' | '.join(header_bits)}] {workdir}{C_RESET}")
+
+    output_parts = []
+    if stdout_text:
+        output_parts.append(stdout_text)
+    if stderr_text:
+        output_parts.append(f"[stderr]\n{stderr_text}" if stdout_text else stderr_text)
+    if timeout_err:
+        output_parts.append(f"[error]\n{timeout_err}")
+
+    combined_output = "\n\n".join(output_parts) if output_parts else "(sin salida)"
+    console.print(Markdown(f"```text\n{combined_output}\n```", code_theme=CatppuccinMochaPygmentsStyle))
+
+    if exit_code != 0:
+        print(f"{C_WARNING}Código de salida: {exit_code}{C_RESET}")
+    return 0
+
 
 def handle_interactive_chat_turn(req: str, args):
     """
     Procesa un turno en el bucle interactivo de chat o continue_chat.
     Retorna (should_continue: bool, exit_code: int).
     """
+    if req is None:
+        return False, 0
+
     stripped = req.strip()
     if not stripped:
+        return True, 0
+
+    _record_prompt_history(stripped)
+
+    if stripped.startswith("!"):
+        _run_shell_shortcut(stripped[1:])
         return True, 0
 
     # Soporte para comandos de imagen interactiva (/image o /img)
@@ -169,6 +307,7 @@ def chat(args):
     Iniciar una conversacion con un modelo de IA local usando Ollama
     """
     render_banner();
+    _reset_prompt_history()
 
     # Validar proyecto si fue pasado por CLI antes de crear la conversación
     project_arg = getattr(args, "project", None)
@@ -191,6 +330,8 @@ def chat(args):
         print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
         return 1
 
+    _record_prompt_history(args.text)
+
     if get_config('model') == 'ollama':
         print(f"\n{C_ERROR}Error: No se ingreso un modelo valido, configura con el comando 'change_model'.{C_RESET}")
         return 1
@@ -199,19 +340,22 @@ def chat(args):
     clear_context()
 
     initial_input = args.text
-    initial_prompt = initial_input
+
+    stripped = initial_input.strip()
+    if not stripped:
+        return True, 0
 
     # Evaluar si la entrada inicial es un comando slash
-    if command_service.is_command(initial_input):
-        dispatch_res = command_service.dispatch(initial_input, args)
+    if command_service.is_command(stripped):
+        dispatch_res = command_service.dispatch(stripped, args)
         if dispatch_res.should_exit:
             return 0
         if dispatch_res.should_skip_model:
-            initial_prompt = None
+            stripped = None
         elif dispatch_res.enriched_prompt:
-            initial_prompt = dispatch_res.enriched_prompt
+            stripped = dispatch_res.enriched_prompt
 
-    if initial_prompt:
+    if stripped:
         name = " ".join(args.text.split()[:5])
         model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
         args.uuid = dataservice.create_conversation(name, model=model_to_bind, project_path=validated_project_path)
@@ -220,11 +364,12 @@ def chat(args):
         print(f"{C_MUTED}Workspace: {env.workspace_dir}{C_RESET}")
         if env.project_dir:
             print(f"{C_INFO}Project:   {C_SUCCESS}{env.project_dir}{C_RESET}")
-        prompt, attached_images = parse_interactive_image_input(initial_prompt)
+
+        prompt, attached_images = parse_interactive_image_input(stripped)
         if attached_images:
             exit_code = send_chat_request(args, user_input=prompt, images=attached_images)
         else:
-            exit_code = send_chat_request(args, user_input=f"{initial_prompt}")
+            exit_code = send_chat_request(args, user_input=f"{stripped}")
     else:
         name = "Nuevo Chat"
         model_to_bind = args.model if getattr(args, 'model', None) else get_config("model")
@@ -286,12 +431,15 @@ def continue_chat(args):
 
     # Limpiar contexto y cargar el historial de la conversación seleccionada
     clear_context()
+    _reset_prompt_history()
     
     render_banner();
 
     messages = dataservice.show_messages(str(uuid))
     if messages:
         for message in messages:
+            if message[1] == "user" and message[2]:
+                _record_prompt_history(message[2])
             msg_obj = {"role": message[1], "content": message[2]}
             if len(message) > 4 and message[4]:
                 try:
