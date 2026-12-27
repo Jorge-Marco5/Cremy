@@ -112,10 +112,7 @@ QUESTIONARY_MOCHA_STYLE = QuestionaryStyle(
         ("instruction", f"fg:{CatppuccinMocha.OVERLAY0}"),
         ("completion-menu", f"bg:{CatppuccinMocha.BASE} fg:{CatppuccinMocha.TEXT}"),
         ("completion-menu.completion", f"bg:{CatppuccinMocha.BASE} fg:{CatppuccinMocha.TEXT}"),
-        (
-            "completion-menu.completion.current",
-            f"bg:{CatppuccinMocha.SURFACE1} fg:{CatppuccinMocha.PINK} bold",
-        ),
+        ( "completion-menu.completion.current", f"bg:{CatppuccinMocha.SURFACE1} fg:{CatppuccinMocha.PINK} bold",),
     ]
 )
 

@@ -15,6 +15,8 @@ from cremy.gui.theme import (
 
 dataServices = DataService()
 
+global_model = ''
+
 context = []
 
 def clear_context():
@@ -55,6 +57,7 @@ def send_chat_request(args, user_input=None, images=None):
         stream = get_config("stream")
         models = get_config("models")
         model = args.model if args.model else get_config("model")
+        global_model = model
 
         if models and model not in models:
             clear_context()

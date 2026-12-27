@@ -231,7 +231,8 @@ class CommandService:
                 return False, {"error": "Ejecución cancelada por el usuario."}, True
         else:
             confirmed = True
-            print(f"{C_TOOL}[Ejecutando herramienta manual: {tool.name}]{C_RESET}")
+            if render:
+                print(f"{C_TOOL}[Ejecutando herramienta manual: {tool.name}]{C_RESET}")
 
         # 4. Ejecutar la herramienta
         from cremy.core.environment import env_manager

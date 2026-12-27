@@ -3,6 +3,7 @@ from rich.live import Live
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.console import Console, Group
+from rich.prompt import Prompt, Confirm
 import urllib.request
 import urllib.error
 import json
@@ -12,6 +13,7 @@ from halo import Halo
 from colorama import init, Fore, Style
 import questionary
 from questionary import Choice
+from prompt_toolkit import PromptSession
 from prompt_toolkit.shortcuts import CompleteStyle
 from prompt_toolkit.history import InMemoryHistory, FileHistory
 from prompt_toolkit.key_binding import KeyBindings
@@ -46,84 +48,17 @@ from cremy.gui.theme import (
     console,
     ansi_hex
 )
+from cremy.gui.input_prompt import _ask_prompt, historial, _reset_prompt_history, _record_prompt_history
 
 init(autoreset=True)
 
 dataservice = DataService()
-
-historial = InMemoryHistory() 
-kb = KeyBindings()
-
-
-def _reset_prompt_history() -> None:
-    """Reinicia el historial en memoria del prompt para una nueva sesión de chat."""
-    global historial
-    historial = InMemoryHistory()
-
-
-def _record_prompt_history(text) -> None:
-    """Agrega una entrada al historial en memoria evitando vacíos y duplicados consecutivos."""
-    if not isinstance(text, str):
-        return
-    cleaned = text.strip()
-    if not cleaned:
-        return
-    existing = historial.get_strings()
-    if existing and existing[-1] == cleaned:
-        return
-    historial.append_string(cleaned)
-
-@kb.add("up")
-def _(event):
-    buff = event.current_buffer
-    if buff.complete_state:
-        # Si el menú de sugerencias está abierto, sube en las opciones
-        buff.complete_previous()
-    else:
-        # Si está cerrado, navega hacia atrás en el historial
-        buff.history_backward()
-
-@kb.add("down")
-def _(event):
-    buff = event.current_buffer
-    if buff.complete_state:
-        # Si el menú está abierto, baja en las opciones
-        buff.complete_next()
-    else:
-        # Si está cerrado, navega hacia adelante en el historial
-        buff.history_forward()
-
-def _ask_prompt(message: str):
-    """Solicita entrada interactiva con autocompletado y meta_information sincronizados."""
-    detailed = command_service.list_detailed_commands()
-    print(f"{ansi_hex(CatppuccinMocha.SURFACE1)}────────────────────────────────────────────────────────────{C_RESET}")
-    return questionary.autocomplete(
-        message,
-        choices=list(detailed.keys()),
-        qmark="❯",
-        meta_information=detailed,
-        complete_while_typing=True,
-        style=QUESTIONARY_MOCHA_STYLE,
-        history=historial,
-        key_bindings=kb,
-    ).ask()
-
+current_project = ''
 
 def instant_req(args):
     """
     Realizar una pregunta rapida a Ollama, soportando comandos /command de herramientas y sesión.
     """
-    if not getattr(args, "text", None):
-        req = _ask_prompt("Haz una pregunta: ")
-        args.text = req
-    else:
-        req = args.text
-    if not args.text or not args.text.strip():
-        print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
-        return 1
-
-    _record_prompt_history(args.text)
-
     args.uuid = None
     project_arg = getattr(args, "project", None)
     prev_env = env_manager.get_current() if env_manager.has_active_environment() else None
@@ -134,6 +69,17 @@ def instant_req(args):
         return 1
 
     try:
+        if not getattr(args, "text", None):
+            req = _ask_prompt("Haz una pregunta: ")
+            args.text = req
+        else:
+            req = args.text
+        if not args.text or not args.text.strip():
+            print(f"\n{C_ERROR}Error: La pregunta no puede estar vacía.{C_RESET}")
+            return 1
+
+        _record_prompt_history(args.text)
+
         stripped = req.strip()
         if not stripped:
             return 0
@@ -321,8 +267,14 @@ def chat(args):
         validated_project_path = str(candidate)
         print(f'Project: {validated_project_path}')
 
+    preview_env = None
+    if validated_project_path:
+        from pathlib import Path
+        from cremy.core.environment import SessionEnvironment
+        preview_env = SessionEnvironment(project_dir=Path(validated_project_path), ephemeral=True)
+
     if not getattr(args, "text", None):
-        req = _ask_prompt("Haz una pregunta: ")
+        req = _ask_prompt("Haz una pregunta: ", env=preview_env)
         args.text = req
     else:
         req = args.text
