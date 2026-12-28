@@ -566,7 +566,9 @@ def show_models(args):
             table.add_column("Contexto", justify="center")
             table.add_column("Capacidades Detectadas", justify="left")
 
-            for m in models:
+            sorted_models = sorted(models, key=lambda obj: obj['details']['context_length'], reverse=True)
+
+            for m in sorted_models:
                 model_name = m.get("name") or m.get("model", "desconocido")
                 size_bytes = m.get("size", 0)
                 size_str = format_bytes(size_bytes)
@@ -666,8 +668,8 @@ def change_models(args):
     if not models:
         print(f"{C_WARNING}{Style.BRIGHT}No tienes modelos guardados en la configuración. Consulta con 'models' primero.{Style.RESET_ALL}")
         return 1
-    
-    model = questionary.select("Selecciona un modelo de IA:", choices=models).ask()
+
+    model = questionary.select("Selecciona un modelo de IA:", choices=models, style=QUESTIONARY_MOCHA_STYLE,).ask()
 
     if model not in models:
         show_models(args)

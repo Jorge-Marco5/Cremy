@@ -1,4 +1,5 @@
 import json
+import token
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -180,7 +181,7 @@ def render_event_stream(
     stream: bool,
     spinner: Optional[Any] = None,
     target_console: Console = console,
-) -> Tuple[str, List[Dict[str, Any]], int, int]:
+) -> Tuple[str, List[Dict[str, Any]], int, int, float]:
     """
     Consume eventos tipados de Ollama y los renderiza usando Rich.
     En modo streaming acota la vista en vivo al viewport del terminal (transient=True)
@@ -192,6 +193,7 @@ def render_event_stream(
     tool_calls: List[Dict[str, Any]] = []
     tokens = 0
     duration = 0
+    tps = 0
     spinner_stopped = False
 
     def _stop_spinner():
@@ -286,6 +288,7 @@ def render_event_stream(
                     _stop_spinner()
                     tokens = event.eval_count
                     duration = event.eval_duration
+                    tps = tokens / (duration / 1e9)
         finally:
             _stop_live()
             _stop_spinner()
@@ -303,6 +306,7 @@ def render_event_stream(
                 elif event.kind == "done":
                     tokens = event.eval_count
                     duration = event.eval_duration
+                    tps = tokens / (duration / 1e9)
         finally:
             _stop_spinner()
 
@@ -313,7 +317,7 @@ def render_event_stream(
                 )
             )
 
-    return full_response_content, tool_calls, tokens, duration
+    return full_response_content, tool_calls, tokens, duration, tps
 
 
 def render_response(
@@ -331,7 +335,7 @@ def render_response(
 
     try:
         events = stream_ollama_chat(req, stream=bool(stream))
-        full_response_content, tool_calls, tokens, duration = render_event_stream(
+        full_response_content, tool_calls, tokens, duration, tps = render_event_stream(
             events,
             stream=bool(stream),
             spinner=spinner,
@@ -352,10 +356,8 @@ def render_response(
     finally:
         spinner.stop()
 
-    if tokens > 0:
-        print(f"\n{C_SUCCESS}Tokens: {C_RESET}{tokens}")
-    if duration > 0:
-        print(f"{C_TOOL}Duracion: {C_RESET}{format_duration(duration)}")
+    if tokens > 0 and duration > 0:
+        print(f"\n{C_SUCCESS}AB: {C_RESET}{tokens} tokens  {C_TOOL}⌛︎: {C_RESET}{format_duration(duration)}  {C_TOOL}>>: {C_RESET}{round(tps, 2)} tk/s")
     save_usage(agent, tokens, duration)
     return full_response_content, 0, tool_calls
 

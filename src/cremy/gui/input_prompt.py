@@ -214,7 +214,7 @@ class CommandCompleter(Completer):
             for entry in ordered_entries:
                 rel_path = entry["path"]
                 is_dir = entry["type"] == "dir"
-                meta = f"🖿 Folder [{scope}]" if is_dir else f"▪ File [{scope}]"
+                meta = f"🖿 Folder [{scope}]" if is_dir else f"🗎 File [{scope}]"
                 yield Completion(
                     f"@{rel_path}",
                     start_position=-len(current_word),
@@ -242,7 +242,7 @@ def _ask_prompt(message: str, env: Optional[SessionEnvironment] = None):
 
     prompt_label = escape(message if message else "Usuario: ")
     model_name = escape(str(chat_service.global_model or get_config("model") or ""))
-    env_label = escape(get_active_scope(active_env) if active_env is not None else "none")
+    env_label = escape(get_active_scope(active_env) if active_env is not None else 'Envia para crear entorno')
 
     try:
         return session.prompt(
