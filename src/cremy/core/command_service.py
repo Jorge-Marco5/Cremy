@@ -48,7 +48,7 @@ class CommandService:
         "model": "Muestra o cambia temporalmente el modelo activo en la sesión.",
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
         "exit": "Termina la sesión interactiva.",
-        "plan": "Planifica con cuidado antes de realizar una tarea.",
+        "plan": "Planifica tareas (/plan <objetivo>, status, next, done <n>, skip <n>, clear).",
     }
 
     def is_command(self, text: Optional[str]) -> bool:
@@ -503,9 +503,209 @@ class CommandService:
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "plan":
-            return CommandDispatchResult(is_command=True, handled=True, enriched_prompt="Planifica con cuidado antes de realizar una tarea.", should_skip_model=False)
+            return self._handle_plan_command(args_str, args)
 
         return CommandDispatchResult(is_command=True, handled=False)
+
+    def _get_active_workspace_dir(self):
+        """Retorna el `workspace_dir` del entorno activo si existe."""
+        try:
+            from cremy.core.environment import env_manager
+
+            if env_manager.has_active_environment():
+                return env_manager.get_current().workspace_dir
+        except Exception:
+            pass
+        return None
+
+    def _execute_next_plan_step(self, args: Any, workspace_dir) -> CommandDispatchResult:
+        """Ejecuta el siguiente paso pendiente del plan activo y registra su resultado."""
+        from cremy.core.chat_service import plan_manager, send_chat_request
+        from cremy.core.planner import (
+            build_step_execution_prompt,
+            extract_short_result_summary,
+            render_plan_view,
+        )
+
+        plan = plan_manager.active_plan
+        if plan is None and workspace_dir is not None:
+            plan = plan_manager.load_from_workspace(workspace_dir)
+
+        if plan is None:
+            print(f"\n{C_WARNING}No hay ningún plan activo. Crea uno con: {C_INFO}/plan <objetivo>{C_RESET}\n")
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        step = plan.get_in_progress_step() or plan.get_next_pending_step()
+        if step is None:
+            print(f"\n{C_SUCCESS}Todos los pasos del plan ya están completados.{C_RESET}")
+            render_plan_view(plan)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        plan.mark_step(step.id, "in_progress")
+        plan_manager.save_to_workspace(workspace_dir)
+
+        done_before, total = plan.progress_counts()
+        print(
+            f"\n{C_INFO}[Ejecutando paso {step.id}/{total}]{C_RESET} "
+            f"{C_SUCCESS}{step.title}{C_RESET}\n"
+        )
+
+        captured: Dict[str, Any] = {}
+        step_prompt = build_step_execution_prompt(plan, step)
+        exit_code = send_chat_request(
+            args,
+            user_input=step_prompt,
+            read_only_tools=False,
+            capture_response=captured,
+        )
+
+        if exit_code == 0:
+            summary = extract_short_result_summary(captured.get("content"))
+            plan.mark_step(step.id, "done", result_summary=summary)
+            plan_manager.save_to_workspace(workspace_dir)
+            done_after, total = plan.progress_counts()
+            if plan.status == "completed":
+                print(f"\n{C_SUCCESS}Plan completado ({done_after}/{total} pasos).{C_RESET}")
+                render_plan_view(plan)
+            else:
+                print(
+                    f"\n{C_SUCCESS}Paso {step.id} completado ({done_after}/{total}).{C_RESET} "
+                    f"{C_MUTED}Usa /plan next para continuar o /plan status para revisar.{C_RESET}\n"
+                )
+        else:
+            plan.mark_step(step.id, "failed", result_summary="Error durante la ejecución del paso.")
+            plan_manager.save_to_workspace(workspace_dir)
+            print(f"\n{C_ERROR}El paso {step.id} finalizó con error.{C_RESET}\n")
+
+        return CommandDispatchResult(
+            is_command=True,
+            handled=True,
+            should_skip_model=True,
+            exit_code=exit_code,
+        )
+
+    def _handle_plan_command(self, args_str: str, args: Any) -> CommandDispatchResult:
+        """Gestiona el flujo completo de planificación (/plan)."""
+        import questionary
+        from questionary import Choice
+        from cremy.core.chat_service import plan_manager, send_chat_request
+        from cremy.core.planner import (
+            build_planning_prompt,
+            parse_plan_from_response,
+            render_plan_view,
+        )
+        from cremy.gui.theme import QUESTIONARY_MOCHA_STYLE
+
+        ws_dir = self._get_active_workspace_dir()
+        cleaned = (args_str or "").strip()
+        parts = cleaned.split(maxsplit=1) if cleaned else []
+        subcmd = parts[0].lower() if parts else ""
+        rest = parts[1].strip() if len(parts) > 1 else ""
+
+        # 1. /plan o /plan status -> mostrar plan activo
+        if not cleaned or subcmd in ("status", "show"):
+            plan = plan_manager.active_plan
+            if plan is None and ws_dir is not None:
+                plan = plan_manager.load_from_workspace(ws_dir)
+            if plan is None:
+                print(f"\n{C_WARNING}No hay ningún plan activo en esta sesión.{C_RESET}")
+                print(f"{C_MUTED}Uso: /plan <objetivo> | /plan status | /plan next | /plan done <n> | /plan skip <n> | /plan clear{C_RESET}\n")
+            else:
+                render_plan_view(plan)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        # 2. /plan clear -> limpiar plan
+        if subcmd in ("clear", "cancel", "off"):
+            removed = plan_manager.clear(ws_dir)
+            if removed:
+                print(f"\n{C_SUCCESS}Plan activo descartado y eliminado.{C_RESET}\n")
+            else:
+                print(f"\n{C_WARNING}No había ningún plan activo que limpiar.{C_RESET}\n")
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        # 3. /plan next o /plan run -> ejecutar siguiente paso
+        if subcmd in ("next", "run"):
+            return self._execute_next_plan_step(args, ws_dir)
+
+        # 4. /plan done <n> [nota] | /plan skip <n> [nota]
+        if subcmd in ("done", "skip"):
+            plan = plan_manager.active_plan
+            if plan is None and ws_dir is not None:
+                plan = plan_manager.load_from_workspace(ws_dir)
+            if plan is None:
+                print(f"\n{C_WARNING}No hay ningún plan activo.{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+            step_tokens = rest.split(maxsplit=1) if rest else []
+            if not step_tokens:
+                print(f"\n{C_WARNING}Uso: {C_INFO}/plan {subcmd} <número_de_paso> [nota opcional]{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+            try:
+                step_id = int(step_tokens[0])
+            except ValueError:
+                print(f"\n{C_ERROR}Número de paso inválido: '{step_tokens[0]}'.{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=1)
+
+            note = step_tokens[1].strip() if len(step_tokens) > 1 else ""
+            target_status = "done" if subcmd == "done" else "skipped"
+            if not plan.mark_step(step_id, target_status, result_summary=note):
+                print(f"\n{C_ERROR}No se encontró el paso #{step_id} en el plan activo.{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=1)
+
+            plan_manager.save_to_workspace(ws_dir)
+            print(f"\n{C_SUCCESS}Paso #{step_id} marcado como '{target_status}'.{C_RESET}")
+            render_plan_view(plan)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        # 5. /plan <objetivo> -> generar plan en modo solo lectura
+        print(f"\n{C_INFO}[Modo planificación (solo lectura)]{C_RESET} {C_MUTED}Analizando objetivo...{C_RESET}")
+        captured: Dict[str, Any] = {}
+        planning_prompt = build_planning_prompt(cleaned)
+        exit_code = send_chat_request(
+            args,
+            user_input=planning_prompt,
+            read_only_tools=True,
+            capture_response=captured,
+        )
+        if exit_code != 0:
+            return CommandDispatchResult(
+                is_command=True,
+                handled=True,
+                should_skip_model=True,
+                exit_code=exit_code,
+            )
+
+        plan = parse_plan_from_response(captured.get("content"), fallback_goal=cleaned)
+        plan_manager.set_plan(plan, workspace_dir=ws_dir)
+        render_plan_view(plan)
+
+        action = questionary.select(
+            "¿Cómo deseas proceder con este plan?",
+            choices=[
+                Choice(title="Aprobar y ejecutar paso 1 ahora", value="execute_first"),
+                Choice(title="Solo aprobar (avanzar manualmente con /plan next)", value="approve_only"),
+                Choice(title="Descartar plan", value="discard"),
+            ],
+            style=QUESTIONARY_MOCHA_STYLE,
+        ).ask()
+
+        if action == "discard" or action is None:
+            plan_manager.clear(ws_dir)
+            print(f"\n{C_WARNING}Plan descartado.{C_RESET}\n")
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        plan.status = "approved"
+        plan_manager.save_to_workspace(ws_dir)
+
+        if action == "approve_only":
+            print(
+                f"\n{C_SUCCESS}Plan aprobado.{C_RESET} "
+                f"{C_MUTED}Usa /plan next para ejecutar el siguiente paso o /plan status para revisarlo.{C_RESET}\n"
+            )
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        return self._execute_next_plan_step(args, ws_dir)
 
     def dispatch(
         self,

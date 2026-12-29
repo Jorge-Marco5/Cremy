@@ -157,6 +157,48 @@ class TestChatServiceTools(unittest.TestCase):
         self.assertFalse(tool_content["success"])
         self.assertIn("deshabilitada en la configuración", tool_content["error"])
 
+    @patch("cremy.utils.helpers.get_tools_config")
+    @patch("cremy.core.chat_service.render_response")
+    @patch("cremy.core.chat_service.dataServices")
+    @patch("cremy.core.chat_service.get_config")
+    def test_send_chat_request_blocks_mutating_tool_in_read_only_mode(
+        self, mock_get_config, mock_dataservices, mock_render_response, mock_get_tools_cfg
+    ):
+        mock_get_tools_cfg.return_value = {
+            "enabled": True,
+            "tools": {
+                "write_file": {"enabled": True, "require_confirmation": False}
+            }
+        }
+
+        def mock_config(key):
+            mapping = {
+                "url": "http://localhost:11434",
+                "model": "qwen2.5:1.5b",
+                "models": {"qwen2.5:1.5b": {"capabilities": ["completion", "tools"]}},
+                "stream": False,
+                "think": False,
+                "system_prompt": None,
+                "options": {},
+            }
+            return mapping.get(key)
+
+        mock_get_config.side_effect = mock_config
+        mock_render_response.side_effect = [
+            ("", 0, [{"function": {"name": "write_file", "arguments": {"file_path": "a.txt", "content": "hi"}}}]),
+            ("Plan generado sin escribir archivos.", 0, []),
+        ]
+
+        captured = {}
+        args = argparse.Namespace(model="qwen2.5:1.5b", text="Planifica", uuid=None)
+        exit_code = send_chat_request(args, read_only_tools=True, capture_response=captured)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(captured["content"], "Plan generado sin escribir archivos.")
+        tool_content = json.loads(context[2]["content"])
+        self.assertFalse(tool_content["success"])
+        self.assertEqual(tool_content["error_type"], "ReadOnlyModeError")
+
 
 if __name__ == "__main__":
     unittest.main()

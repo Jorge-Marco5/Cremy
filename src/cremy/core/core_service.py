@@ -21,7 +21,7 @@ from prompt_toolkit.filters import has_completions
 
 from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from cremy.utils.format_time import format_duration
-from cremy.core.chat_service import send_chat_request, clear_context, context, context_manager
+from cremy.core.chat_service import send_chat_request, clear_context, context, context_manager, plan_manager
 from cremy.core.context_manager import sanitize_window_messages
 from cremy.core.config_service import config_service
 from cremy.core.environment import EnvironmentRules, env_manager
@@ -391,6 +391,14 @@ def continue_chat(args):
 
     saved_summary, summarized_until_id = dataservice.get_conversation_memory(str(uuid))
     context_manager.load_memory_state(saved_summary, summarized_until_id)
+
+    restored_plan = plan_manager.load_from_workspace(env.workspace_dir)
+    if restored_plan and restored_plan.status in ("draft", "approved", "in_progress"):
+        done_steps, total_steps = restored_plan.progress_counts()
+        print(
+            f"{C_INFO}Plan activo restaurado:{C_RESET} {C_SUCCESS}{restored_plan.goal}{C_RESET} "
+            f"{C_MUTED}({done_steps}/{total_steps} pasos · usa /plan status o /plan next){C_RESET}"
+        )
 
     if saved_summary:
         print(
