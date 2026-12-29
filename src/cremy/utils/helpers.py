@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from cremy.core.config_schema import DEFAULT_ENVIRONMENT_CONFIG
+from cremy.core.config_schema import DEFAULT_ENVIRONMENT_CONFIG, DEFAULT_MEMORY_CONFIG
 from cremy.core.config_service import config_service
 from cremy.core.paths import LEGACY_BASE_DIR, SETTINGS_FILE
 
@@ -257,6 +257,17 @@ def get_environment_config() -> dict:
     project_dir, workspace_dir = _get_active_env_dirs()
     resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
     return deepcopy(resolved.settings.get("environment", DEFAULT_ENVIRONMENT_CONFIG))
+
+
+def get_memory_config() -> dict:
+    """Obtiene la configuración efectiva de memoria y compactación (Global -> Proyecto -> Workspace)."""
+    project_dir, workspace_dir = _get_active_env_dirs()
+    resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
+    cfg = deepcopy(DEFAULT_MEMORY_CONFIG)
+    raw = resolved.settings.get("memory")
+    if isinstance(raw, dict):
+        cfg.update(raw)
+    return cfg
 
 
 def update_environment_config(updates: dict) -> dict:

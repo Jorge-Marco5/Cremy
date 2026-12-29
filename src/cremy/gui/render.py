@@ -181,19 +181,21 @@ def render_event_stream(
     stream: bool,
     spinner: Optional[Any] = None,
     target_console: Console = console,
+    metrics_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, List[Dict[str, Any]], int, int, float]:
     """
     Consume eventos tipados de Ollama y los renderiza usando Rich.
     En modo streaming acota la vista en vivo al viewport del terminal (transient=True)
     y confirma cada fase completa una sola vez para evitar duplicados en el scrollback.
-    Retorna (full_response_content, tool_calls, tokens, duration).
+    Retorna (full_response_content, tool_calls, tokens, duration, tps).
     """
     thinking_text = ""
     full_response_content = ""
     tool_calls: List[Dict[str, Any]] = []
     tokens = 0
     duration = 0
-    tps = 0
+    prompt_tokens = 0
+    tps = 0.0
     spinner_stopped = False
 
     def _stop_spinner():
@@ -288,7 +290,8 @@ def render_event_stream(
                     _stop_spinner()
                     tokens = event.eval_count
                     duration = event.eval_duration
-                    tps = tokens / (duration / 1e9)
+                    prompt_tokens = getattr(event, "prompt_eval_count", 0) or 0
+                    tps = (tokens / (duration / 1e9)) if duration > 0 else 0.0
         finally:
             _stop_live()
             _stop_spinner()
@@ -306,7 +309,8 @@ def render_event_stream(
                 elif event.kind == "done":
                     tokens = event.eval_count
                     duration = event.eval_duration
-                    tps = tokens / (duration / 1e9)
+                    prompt_tokens = getattr(event, "prompt_eval_count", 0) or 0
+                    tps = (tokens / (duration / 1e9)) if duration > 0 else 0.0
         finally:
             _stop_spinner()
 
@@ -317,6 +321,12 @@ def render_event_stream(
                 )
             )
 
+    if metrics_out is not None:
+        metrics_out["prompt_eval_count"] = prompt_tokens
+        metrics_out["eval_count"] = tokens
+        metrics_out["eval_duration"] = duration
+        metrics_out["tps"] = tps
+
     return full_response_content, tool_calls, tokens, duration, tps
 
 
@@ -325,6 +335,8 @@ def render_response(
     req: urllib.request.Request,
     stream: bool,
     target_console: Console = console,
+    metrics_out: Optional[Dict[str, Any]] = None,
+    context_limit: Optional[int] = None,
 ) -> Tuple[Optional[str], int, List[Dict[str, Any]]]:
     """
     Método para obtener y renderizar la respuesta del modelo en la terminal.
@@ -333,6 +345,8 @@ def render_response(
     print(f"\n{C_ASSISTANT}Model: {agent}{C_RESET}")
     spinner.start()
 
+    local_metrics: Dict[str, Any] = metrics_out if metrics_out is not None else {}
+
     try:
         events = stream_ollama_chat(req, stream=bool(stream))
         full_response_content, tool_calls, tokens, duration, tps = render_event_stream(
@@ -340,6 +354,7 @@ def render_response(
             stream=bool(stream),
             spinner=spinner,
             target_console=target_console,
+            metrics_out=local_metrics,
         )
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ConnectionError) as e:
         spinner.stop()
@@ -356,8 +371,16 @@ def render_response(
     finally:
         spinner.stop()
 
+    prompt_tokens = int(local_metrics.get("prompt_eval_count", 0) or 0)
     if tokens > 0 and duration > 0:
-        print(f"\n{C_SUCCESS}AB: {C_RESET}{tokens} tokens  {C_TOOL}⌛︎: {C_RESET}{format_duration(duration)}  {C_TOOL}>>: {C_RESET}{round(tps, 2)} tk/s\n")
+        ctx_suffix = ""
+        if prompt_tokens > 0:
+            if context_limit and context_limit > 0:
+                pct = min(100, int(round((prompt_tokens / context_limit) * 100)))
+                ctx_suffix = f"  {C_INFO}CTX: {C_RESET}{prompt_tokens}/{context_limit} ({pct}%)"
+            else:
+                ctx_suffix = f"  {C_INFO}CTX: {C_RESET}{prompt_tokens} tk"
+        print(f"\n{C_SUCCESS}AB: {C_RESET}{tokens} tokens  {C_TOOL}⌛︎: {C_RESET}{format_duration(duration)}  {C_TOOL}>>: {C_RESET}{round(tps, 2)} tk/s{ctx_suffix}\n")
     save_usage(agent, tokens, duration)
     return full_response_content, 0, tool_calls
 

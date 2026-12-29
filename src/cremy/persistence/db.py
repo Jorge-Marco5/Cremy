@@ -26,6 +26,8 @@ class DataService:
                 name TEXT NOT NULL,
                 model TEXT DEFAULT NULL,
                 project_path TEXT DEFAULT NULL,
+                memory_summary TEXT DEFAULT NULL,
+                summarized_until_id INTEGER DEFAULT 0,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
             """
@@ -37,6 +39,16 @@ class DataService:
 
         try:
             cursor.execute("ALTER TABLE conversations ADD COLUMN project_path TEXT DEFAULT NULL;")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE conversations ADD COLUMN memory_summary TEXT DEFAULT NULL;")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE conversations ADD COLUMN summarized_until_id INTEGER DEFAULT 0;")
         except sqlite3.OperationalError:
             pass
 
@@ -110,6 +122,42 @@ class DataService:
         self.conn.commit()
         return cursor.rowcount > 0
 
+    def get_conversation_memory(self, uuid: str):
+        """Obtiene (memory_summary, summarized_until_id) de una conversación."""
+        if not uuid:
+            return None, 0
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT memory_summary, summarized_until_id FROM conversations WHERE uuid = ?",
+            (str(uuid),)
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None, 0
+        summary = row[0] if row[0] else None
+        until_id = int(row[1] or 0)
+        return summary, until_id
+
+    def update_conversation_memory(self, uuid: str, summary: str, summarized_until_id: int) -> bool:
+        """Guarda o actualiza el resumen compactado y el último ID de mensaje resumido."""
+        if not uuid:
+            return False
+        cursor = self.conn.cursor()
+        cursor.execute(
+            """
+            UPDATE conversations
+            SET memory_summary = ?, summarized_until_id = ?
+            WHERE uuid = ?
+            """,
+            (summary or None, int(summarized_until_id or 0), str(uuid))
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def clear_conversation_memory(self, uuid: str) -> bool:
+        """Limpia el resumen compactado de una conversación."""
+        return self.update_conversation_memory(uuid, "", 0)
+
     def show_messages(self, uuid: str, limit: int = 20):
         """Obtiene el historial de mensajes de una conversacion específica."""
         if not uuid:
@@ -131,6 +179,39 @@ class DataService:
             """,
             (str(uuid), int(limit))
         )
+        return cursor.fetchall()
+
+    def show_messages_after(self, uuid: str, after_id: int = 0, limit: int = None):
+        """Obtiene los mensajes posteriores a `after_id` en orden cronológico."""
+        if not uuid:
+            return []
+
+        cursor = self.conn.cursor()
+        if limit is not None and int(limit) > 0:
+            cursor.execute(
+                """
+                SELECT id, role, content, created_at, images, tool_calls, tool_name
+                FROM (
+                    SELECT id, role, content, created_at, images, tool_calls, tool_name
+                    FROM messages
+                    WHERE conversation_uuid = ? AND id > ?
+                    ORDER BY id DESC
+                    LIMIT ?
+                )
+                ORDER BY id ASC
+                """,
+                (str(uuid), int(after_id or 0), int(limit))
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT id, role, content, created_at, images, tool_calls, tool_name
+                FROM messages
+                WHERE conversation_uuid = ? AND id > ?
+                ORDER BY id ASC
+                """,
+                (str(uuid), int(after_id or 0))
+            )
         return cursor.fetchall()
 
     def insert_message(self, data: dict):
@@ -165,7 +246,7 @@ class DataService:
         ))
 
         self.conn.commit()
-        return True
+        return cursor.lastrowid or True
 
     def update(self, data: dict):
         """Actualiza el nombre de una conversacion."""

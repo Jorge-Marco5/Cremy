@@ -13,6 +13,7 @@ class StreamEvent:
     tool_calls: List[Dict[str, Any]] = field(default_factory=list)
     eval_count: int = 0
     eval_duration: int = 0
+    prompt_eval_count: int = 0
 
 
 def iter_ollama_events(response, stream: bool) -> Iterator[StreamEvent]:
@@ -48,6 +49,7 @@ def iter_ollama_events(response, stream: bool) -> Iterator[StreamEvent]:
                     kind="done",
                     eval_count=res.get("eval_count", 0) or 0,
                     eval_duration=res.get("eval_duration", 0) or 0,
+                    prompt_eval_count=res.get("prompt_eval_count", 0) or 0,
                 )
     else:
         response_body = response.read().decode("utf-8")
@@ -70,6 +72,7 @@ def iter_ollama_events(response, stream: bool) -> Iterator[StreamEvent]:
             kind="done",
             eval_count=res.get("eval_count", 0) or 0,
             eval_duration=res.get("eval_duration", 0) or 0,
+            prompt_eval_count=res.get("prompt_eval_count", 0) or 0,
         )
 
 

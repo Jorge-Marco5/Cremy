@@ -77,6 +77,37 @@ class TestDatabaseTools(unittest.TestCase):
         self.assertEqual(len(latest), 2)
         self.assertEqual([m[2] for m in latest], ["mensaje-4", "mensaje-5"])
 
+    def test_conversation_memory_and_show_messages_after(self):
+        uuid = self.service.create_conversation("Memoria Test", model="llama3")
+        ids = []
+        for i in range(1, 5):
+            msg_id = self.service.insert_message({
+                "conversation_uuid": uuid,
+                "role": "user" if i % 2 == 1 else "assistant",
+                "content": f"m-{i}"
+            })
+            self.assertIsInstance(msg_id, int)
+            ids.append(msg_id)
+
+        summary, until_id = self.service.get_conversation_memory(uuid)
+        self.assertIsNone(summary)
+        self.assertEqual(until_id, 0)
+
+        updated = self.service.update_conversation_memory(uuid, "## Resumen\nHecho m-1 y m-2", ids[1])
+        self.assertTrue(updated)
+
+        summary, until_id = self.service.get_conversation_memory(uuid)
+        self.assertIn("Hecho m-1 y m-2", summary)
+        self.assertEqual(until_id, ids[1])
+
+        after = self.service.show_messages_after(uuid, after_id=until_id)
+        self.assertEqual([m[2] for m in after], ["m-3", "m-4"])
+
+        self.service.clear_conversation_memory(uuid)
+        summary_after_clear, until_after_clear = self.service.get_conversation_memory(uuid)
+        self.assertIsNone(summary_after_clear)
+        self.assertEqual(until_after_clear, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

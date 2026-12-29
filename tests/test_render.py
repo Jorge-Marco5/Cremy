@@ -57,7 +57,7 @@ class TestOllamaClient(unittest.TestCase):
                 },
                 "done": False,
             }) + "\n",
-            json.dumps({"message": {"content": ""}, "done": True, "eval_count": 42, "eval_duration": 1_500_000_000}) + "\n",
+            json.dumps({"message": {"content": ""}, "done": True, "eval_count": 42, "eval_duration": 1_500_000_000, "prompt_eval_count": 128}) + "\n",
         ]
         events = list(iter_ollama_events(_FakeHTTPResponse(ndjson_lines), stream=True))
 
@@ -67,6 +67,7 @@ class TestOllamaClient(unittest.TestCase):
         self.assertEqual(events[2].tool_calls[0]["function"]["name"], "calculator")
         self.assertEqual(events[3].eval_count, 42)
         self.assertEqual(events[3].eval_duration, 1_500_000_000)
+        self.assertEqual(events[3].prompt_eval_count, 128)
 
     def test_iter_ollama_events_non_stream(self):
         payload = json.dumps({
@@ -93,11 +94,12 @@ class TestRenderModule(unittest.TestCase):
         spinner = MagicMock()
         events = [
             StreamEvent(kind="content", text="primera\nsegunda\ntercera"),
-            StreamEvent(kind="done", eval_count=10, eval_duration=100),
+            StreamEvent(kind="done", eval_count=10, eval_duration=100, prompt_eval_count=250),
         ]
 
-        content, tool_calls, tokens, duration = render_event_stream(
-            events, stream=True, spinner=spinner, target_console=test_console
+        metrics = {}
+        content, tool_calls, tokens, duration, _tps = render_event_stream(
+            events, stream=True, spinner=spinner, target_console=test_console, metrics_out=metrics
         )
 
         output = buf.getvalue()
@@ -105,6 +107,7 @@ class TestRenderModule(unittest.TestCase):
         self.assertEqual(tool_calls, [])
         self.assertEqual(tokens, 10)
         self.assertEqual(duration, 100)
+        self.assertEqual(metrics["prompt_eval_count"], 250)
         self.assertIn("primera", output)
         self.assertIn("segunda", output)
         self.assertIn("tercera", output)
@@ -120,7 +123,7 @@ class TestRenderModule(unittest.TestCase):
             StreamEvent(kind="done", eval_count=20, eval_duration=200),
         ]
 
-        content, _, _, _ = render_event_stream(
+        content, _, _, _, _ = render_event_stream(
             events, stream=True, target_console=test_console
         )
 
@@ -141,7 +144,7 @@ class TestRenderModule(unittest.TestCase):
                     StreamEvent(kind="done", eval_count=30, eval_duration=300),
                 ]
 
-                content, _, _, _ = render_event_stream(
+                content, _, _, _, _ = render_event_stream(
                     events, stream=stream_mode, target_console=test_console
                 )
 
@@ -248,7 +251,7 @@ class TestRenderModule(unittest.TestCase):
             StreamEvent(kind="done", eval_count=100, eval_duration=1000),
         ]
 
-        content, _, tokens, _ = render_event_stream(
+        content, _, tokens, _, _ = render_event_stream(
             events, stream=True, target_console=small_console
         )
 

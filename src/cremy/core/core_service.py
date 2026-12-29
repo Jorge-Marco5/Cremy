@@ -21,7 +21,8 @@ from prompt_toolkit.filters import has_completions
 
 from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from cremy.utils.format_time import format_duration
-from cremy.core.chat_service import send_chat_request, clear_context, context
+from cremy.core.chat_service import send_chat_request, clear_context, context, context_manager
+from cremy.core.context_manager import sanitize_window_messages
 from cremy.core.config_service import config_service
 from cremy.core.environment import EnvironmentRules, env_manager
 from cremy.core.paths import get_app_paths_summary
@@ -382,18 +383,29 @@ def continue_chat(args):
         if bound_model and args.model != bound_model:
             print(f"{C_WARNING}Cambiando temporalmente el modelo a: {C_SUCCESS}{args.model}{C_RESET} {C_MUTED}(original: {bound_model}){C_RESET}")
 
-    # Limpiar contexto y cargar el historial de la conversación seleccionada
+    # Limpiar contexto y cargar memoria compactada + historial reciente de la conversación
     clear_context()
     _reset_prompt_history()
     
     render_banner();
 
-    messages = dataservice.show_messages(str(uuid))
+    saved_summary, summarized_until_id = dataservice.get_conversation_memory(str(uuid))
+    context_manager.load_memory_state(saved_summary, summarized_until_id)
+
+    if saved_summary:
+        print(
+            f"{C_INFO}Memoria compactada cargada{C_RESET} "
+            f"{C_MUTED}({len(saved_summary)} chars, mensajes posteriores a #{summarized_until_id}){C_RESET}"
+        )
+        messages = dataservice.show_messages_after(str(uuid), after_id=summarized_until_id)
+    else:
+        messages = dataservice.show_messages(str(uuid))
+
     if messages:
         for message in messages:
             if message[1] == "user" and message[2]:
                 _record_prompt_history(message[2])
-            msg_obj = {"role": message[1], "content": message[2]}
+            msg_obj = {"id": message[0], "role": message[1], "content": message[2]}
             if len(message) > 4 and message[4]:
                 try:
                     img_list = json.loads(message[4]) if isinstance(message[4], str) else message[4]
@@ -415,7 +427,11 @@ def continue_chat(args):
                         msg_obj["tool_calls"] = tools_list
                 except Exception:
                     pass
+            if len(message) > 6 and message[6]:
+                msg_obj["tool_name"] = message[6]
             context.append(msg_obj)
+
+        context[:] = sanitize_window_messages(context)
 
     render_conversation(str(uuid))
     exit_code = 0
