@@ -173,6 +173,34 @@ class TestCommandService(unittest.TestCase):
         self.assertTrue(result.should_skip_model)
         mock_show_help.assert_called_once()
 
+    @patch("cremy.core.chat_service.compact_active_context")
+    def test_handle_session_command_compact(self, mock_compact):
+        from cremy.core.context_manager import CompactionResult
+
+        mock_compact.return_value = CompactionResult(
+            compacted=True,
+            compacted_turns=2,
+            remaining_turns=1,
+            tokens_before=1200,
+            tokens_after=350,
+            summary="Resumen",
+        )
+        args = argparse.Namespace(model="qwen2.5:1.5b", uuid=None)
+        result = self.cmd_svc.handle_session_command("compact", "", args)
+        self.assertTrue(result.is_command)
+        self.assertTrue(result.handled)
+        self.assertTrue(result.should_skip_model)
+        self.assertEqual(result.exit_code, 0)
+        mock_compact.assert_called_once_with(args, force=True)
+
+    def test_handle_session_command_memory(self):
+        args = argparse.Namespace(model="qwen2.5:1.5b", uuid=None)
+        result = self.cmd_svc.handle_session_command("memory", "", args)
+        self.assertTrue(result.is_command)
+        self.assertTrue(result.handled)
+        self.assertTrue(result.should_skip_model)
+        self.assertEqual(result.exit_code, 0)
+
 
 class TestCoreServiceCommandIntegration(unittest.TestCase):
 

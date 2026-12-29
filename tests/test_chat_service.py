@@ -29,6 +29,19 @@ class TestChatServiceTools(unittest.TestCase):
             self.assertEqual(payload[0]["role"], "system")
             self.assertEqual(payload[2]["tool_calls"][0]["function"]["name"], "calculator")
 
+    def test_build_messages_payload_includes_memory_summary(self):
+        test_context = [{"role": "user", "content": "siguiente paso"}]
+        with patch("cremy.core.chat_service.get_config", return_value="System prompt"):
+            payload = _build_messages_payload(
+                test_context,
+                supports_vision=False,
+                memory_summary="## Objetivo actual\nMigrar memoria.",
+            )
+            self.assertEqual(len(payload), 2)
+            self.assertIn("System prompt", payload[0]["content"])
+            self.assertIn("[Memoria resumida de acciones y resultados previos]", payload[0]["content"])
+            self.assertIn("Migrar memoria.", payload[0]["content"])
+
     @patch("cremy.utils.helpers.get_tools_config")
     @patch("cremy.core.chat_service.render_response")
     @patch("cremy.core.chat_service.dataServices")

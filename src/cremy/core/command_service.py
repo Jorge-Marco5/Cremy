@@ -43,6 +43,8 @@ class CommandService:
         "config": "Muestra la configuración efectiva, orígenes y capas AGENTS.md/CREMY.md.",
         "project": "Vincula o desvincula un proyecto del usuario (/project <ruta> o /project off).",
         "clear": "Limpia el contexto de la conversación en memoria.",
+        "compact": "Resume y compacta el historial antiguo en memoria para ahorrar contexto.",
+        "memory": "Muestra el uso actual de contexto y el resumen de memoria activo.",
         "model": "Muestra o cambia temporalmente el modelo activo en la sesión.",
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
         "exit": "Termina la sesión interactiva.",
@@ -428,6 +430,65 @@ class CommandService:
         if cmd == "clear":
             clear_context()
             print(f"\n{C_SUCCESS}Contexto de la conversación en memoria limpiado exitosamente.{C_RESET}\n")
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "compact":
+            from cremy.core.chat_service import compact_active_context
+
+            result = compact_active_context(args, force=True)
+            if result.error:
+                print(f"\n{C_ERROR}Error al compactar la memoria: {result.error}{C_RESET}\n")
+                return CommandDispatchResult(
+                    is_command=True,
+                    handled=True,
+                    should_skip_model=True,
+                    exit_code=1,
+                    error_message=result.error,
+                )
+            if not result.compacted:
+                print(
+                    f"\n{C_WARNING}No hay suficientes turnos en memoria para compactar "
+                    f"(turnos actuales: {result.remaining_turns}).{C_RESET}\n"
+                )
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+            print(
+                f"\n{C_SUCCESS}Memoria compactada exitosamente:{C_RESET} "
+                f"{result.compacted_turns} turnos resumidos, {result.remaining_turns} turnos recientes conservados "
+                f"({result.tokens_before} -> {result.tokens_after} tk est.).\n"
+            )
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "memory":
+            from cremy.core.chat_service import context_manager, _resolve_effective_context_limit
+
+            current_model = getattr(args, "model", None) or get_config("model")
+            effective_ctx = _resolve_effective_context_limit(args, current_model)
+            stats = context_manager.get_usage_stats(effective_ctx)
+            pct = min(100, int(round(stats["usage_ratio"] * 100)))
+
+            lines = [
+                f"[bold]Modelo activo:[/bold] {current_model}",
+                f"[bold]Uso de contexto:[/bold] {stats['used_tokens']} / {stats['context_limit']} tokens ({pct}%)",
+                f"[bold]Mensajes en ventana:[/bold] {stats['message_count']} ({stats['turn_count']} turnos)",
+                f"[bold]Último prompt real (Ollama):[/bold] {stats['last_prompt_tokens'] or 'N/A'}",
+                f"[bold]Resumen persistido hasta ID:[/bold] {stats['summarized_until_id'] or 'Ninguno'}",
+            ]
+            if stats["has_summary"]:
+                lines.append("\n[bold]Resumen activo:[/bold]\n" + context_manager.summary)
+            else:
+                lines.append(f"\n[{CatppuccinMocha.OVERLAY0}]Sin resumen compactado aún. Usa /compact para comprimir turnos antiguos.[/]")
+
+            console.print()
+            console.print(
+                Panel(
+                    "\n".join(lines),
+                    title=f"[bold {CatppuccinMocha.MAUVE}]Memoria y Contexto[/]",
+                    border_style=CatppuccinMocha.SURFACE2,
+                    expand=False,
+                )
+            )
+            console.print()
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "model":

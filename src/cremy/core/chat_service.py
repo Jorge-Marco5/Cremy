@@ -1,7 +1,8 @@
-from cremy.utils.helpers import get_config, write_config
+from cremy.utils.helpers import get_config, get_memory_config, write_config
 from cremy.gui.render import render_response
 import urllib.request
 from cremy.persistence.db import DataService
+from cremy.core.context_manager import ContextManager
 import json
 from cremy.gui.theme import (
     C_ERROR,
@@ -18,12 +19,18 @@ dataServices = DataService()
 global_model = ''
 
 context = []
+context_manager = ContextManager(messages_store=context)
 
 def clear_context():
-    """Limpia el historial del chat en memoria."""
-    context.clear()
+    """Limpia el historial del chat y la memoria compactada."""
+    context_manager.clear()
 
-def _build_messages_payload(messages_list, supports_vision):
+def _build_messages_payload(
+    messages_list,
+    supports_vision,
+    memory_summary=None,
+    prune_old_tools=False,
+):
     """Construye el payload de mensajes formateado para la API de Ollama."""
     from cremy.core.config_service import config_service
     from cremy.core.environment import env_manager
@@ -47,11 +54,26 @@ def _build_messages_payload(messages_list, supports_vision):
                 sys_parts.append(f"[Instrucciones del workspace ({label})]\n{layer.content}")
         sys_parts.append(active_env.to_system_prompt_block())
 
+    effective_summary = memory_summary
+    if effective_summary is None and messages_list is context:
+        effective_summary = context_manager.get_summary_system_block()
+    elif effective_summary and not str(effective_summary).startswith("[Memoria resumida"):
+        effective_summary = f"[Memoria resumida de acciones y resultados previos]\n{str(effective_summary).strip()}"
+
+    if effective_summary:
+        sys_parts.append(str(effective_summary))
+
     messages_payload = []
     if sys_parts:
         messages_payload.append({"role": "system", "content": "\n\n".join(sys_parts)})
 
-    for msg in messages_list:
+    source_messages = (
+        context_manager.build_active_messages(prune_old_tools=True)
+        if (prune_old_tools and messages_list is context)
+        else messages_list
+    )
+
+    for msg in source_messages:
         msg_dict = {"role": msg["role"], "content": msg.get("content", "")}
         if "tool_calls" in msg and msg["tool_calls"]:
             msg_dict["tool_calls"] = msg["tool_calls"]
@@ -61,6 +83,33 @@ def _build_messages_payload(messages_list, supports_vision):
             msg_dict["images"] = msg["images"]
         messages_payload.append(msg_dict)
     return messages_payload
+
+
+def _resolve_effective_context_limit(args, model, models_info=None, options=None):
+    """Calcula el límite de contexto efectivo para el modelo y opciones actuales."""
+    opts = dict(options or get_config("options") or {})
+    if getattr(args, "num_ctx", None) is not None:
+        opts["num_ctx"] = int(args.num_ctx)
+    m_info = models_info if models_info is not None else (get_config("models") or {})
+    return context_manager.get_effective_context_limit(str(model), m_info, opts)
+
+
+def compact_active_context(args, force: bool = False):
+    """Ejecuta la compactación del contexto activo y persiste el resumen si hay conversación."""
+    url_base = get_config("url")
+    model = getattr(args, "model", None) or get_config("model")
+    memory_cfg = get_memory_config()
+    effective_ctx = _resolve_effective_context_limit(args, model)
+
+    return context_manager.compact(
+        url_base=url_base,
+        model=str(model),
+        memory_cfg=memory_cfg,
+        conversation_uuid=getattr(args, "uuid", None),
+        data_service=dataServices,
+        force=force,
+        context_limit=effective_ctx,
+    )
 
 
 def send_chat_request(args, user_input=None, images=None):
@@ -134,6 +183,38 @@ def send_chat_request(args, user_input=None, images=None):
                 print(f"\n{C_ERROR}Error al procesar imagen: {img_err}{C_RESET}")
                 return 1
 
+        options = dict(get_config("options") or {})
+        if getattr(args, 'temperature', None) is not None:
+            options['temperature'] = float(args.temperature)
+        if getattr(args, 'num_ctx', None) is not None:
+            options['num_ctx'] = int(args.num_ctx)
+        if getattr(args, 'top_p', None) is not None:
+            options['top_p'] = float(args.top_p)
+        if getattr(args, 'top_k', None) is not None:
+            options['top_k'] = int(args.top_k)
+
+        memory_cfg = get_memory_config()
+        effective_ctx = _resolve_effective_context_limit(args, model, models_info=models_info, options=options)
+
+        # Compactación automática antes de añadir el nuevo turno si se superó el umbral
+        if context_manager.should_compact(effective_ctx, memory_cfg):
+            comp_res = context_manager.compact(
+                url_base=url_base,
+                model=str(model),
+                memory_cfg=memory_cfg,
+                conversation_uuid=getattr(args, "uuid", None),
+                data_service=dataServices,
+                force=False,
+                context_limit=effective_ctx,
+            )
+            if comp_res.compacted:
+                print(
+                    f"{C_MUTED}[Memoria compactada automáticamente: {comp_res.compacted_turns} turnos resumidos "
+                    f"({comp_res.tokens_before} -> {comp_res.tokens_after} tk est.)]{C_RESET}"
+                )
+            elif comp_res.error:
+                print(f"{C_WARNING}[Aviso: no se pudo compactar la memoria: {comp_res.error}]{C_RESET}")
+
         # Añade el mensaje del usuario al contexto y a la BD si aplica
         user_message = {"role": "user", "content": content}
         if b64_images:
@@ -141,12 +222,14 @@ def send_chat_request(args, user_input=None, images=None):
         context.append(user_message)
 
         if args.uuid:
-            dataServices.insert_message({
+            inserted_id = dataServices.insert_message({
                 "conversation_uuid": args.uuid,
                 "role": "user",
                 "content": content,
                 "images": image_paths if image_paths else None
             })
+            if isinstance(inserted_id, int) and not isinstance(inserted_id, bool):
+                user_message["id"] = inserted_id
 
         url = f"{url_base}/api/chat"
 
@@ -159,17 +242,12 @@ def send_chat_request(args, user_input=None, images=None):
         tools_cfg = get_tools_config()
         active_tools = registry.get_active_tools_schemas(tools_cfg) if supports_tools else []
 
-        messages_payload = _build_messages_payload(context, supports_vision)
-
-        options = dict(get_config("options") or {})
-        if getattr(args, 'temperature', None) is not None:
-            options['temperature'] = float(args.temperature)
-        if getattr(args, 'num_ctx', None) is not None:
-            options['num_ctx'] = int(args.num_ctx)
-        if getattr(args, 'top_p', None) is not None:
-            options['top_p'] = float(args.top_p)
-        if getattr(args, 'top_k', None) is not None:
-            options['top_k'] = int(args.top_k)
+        prune_old = bool(memory_cfg.get("prune_old_tool_outputs", True))
+        messages_payload = _build_messages_payload(
+            context,
+            supports_vision,
+            prune_old_tools=prune_old,
+        )
 
         payload = {
             "model": str(model),
@@ -187,7 +265,15 @@ def send_chat_request(args, user_input=None, images=None):
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}
         )
-        response_content, exit_code, tool_calls = render_response(str(model), req, bool(stream))
+        response_metrics = {}
+        response_content, exit_code, tool_calls = render_response(
+            str(model),
+            req,
+            bool(stream),
+            metrics_out=response_metrics,
+            context_limit=effective_ctx,
+        )
+        context_manager.record_prompt_tokens(response_metrics.get("prompt_eval_count", 0))
 
         # Ciclo de ejecución de herramientas (tope de 5 iteraciones)
         max_iterations = get_config('max_iterations') or 5
@@ -204,12 +290,14 @@ def send_chat_request(args, user_input=None, images=None):
             }
             context.append(assistant_turn)
             if args.uuid:
-                dataServices.insert_message({
+                inserted_id = dataServices.insert_message({
                     "conversation_uuid": args.uuid,
                     "role": "assistant",
                     "content": response_content or "",
                     "tool_calls": tool_calls
                 })
+                if isinstance(inserted_id, int) and not isinstance(inserted_id, bool):
+                    assistant_turn["id"] = inserted_id
 
             for tc in tool_calls:
                 fn_info = tc.get("function", {}) if isinstance(tc, dict) else {}
@@ -279,7 +367,19 @@ def send_chat_request(args, user_input=None, images=None):
                     except Exception:
                         print(f"{C_ERROR}Error en herramienta '{t_name}': {exec_res['error']}{C_RESET}")
 
-                tool_content = json.dumps(exec_res, ensure_ascii=False, default=str)
+                raw_tool_content = json.dumps(exec_res, ensure_ascii=False, default=str)
+                from cremy.core.environment import env_manager
+                active_ws = (
+                    env_manager.get_current().workspace_dir
+                    if env_manager.has_active_environment()
+                    else None
+                )
+                tool_content = context_manager.truncate_tool_output(
+                    t_name,
+                    raw_tool_content,
+                    max_chars=memory_cfg.get("max_tool_output_chars"),
+                    workspace_dir=active_ws,
+                )
                 tool_msg = {
                     "role": "tool",
                     "tool_name": t_name,
@@ -287,15 +387,21 @@ def send_chat_request(args, user_input=None, images=None):
                 }
                 context.append(tool_msg)
                 if args.uuid:
-                    dataServices.insert_message({
+                    inserted_id = dataServices.insert_message({
                         "conversation_uuid": args.uuid,
                         "role": "tool",
                         "content": tool_content,
                         "tool_name": t_name
                     })
+                    if isinstance(inserted_id, int) and not isinstance(inserted_id, bool):
+                        tool_msg["id"] = inserted_id
 
             # Generar siguiente consulta a Ollama con los resultados de las herramientas
-            next_messages = _build_messages_payload(context, supports_vision)
+            next_messages = _build_messages_payload(
+                context,
+                supports_vision,
+                prune_old_tools=prune_old,
+            )
             next_payload = {
                 "model": str(model),
                 "messages": next_messages,
@@ -312,19 +418,30 @@ def send_chat_request(args, user_input=None, images=None):
                 data=json.dumps(next_payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"}
             )
-            response_content, exit_code, tool_calls = render_response(str(model), next_req, bool(stream))
+            response_metrics = {}
+            response_content, exit_code, tool_calls = render_response(
+                str(model),
+                next_req,
+                bool(stream),
+                metrics_out=response_metrics,
+                context_limit=effective_ctx,
+            )
+            context_manager.record_prompt_tokens(response_metrics.get("prompt_eval_count", 0))
 
         if iteration >= max_iterations and tool_calls:
             print(f"\n{C_WARNING}Se alcanzó el límite de {max_iterations} iteraciones de herramientas.{C_RESET}")
 
         if exit_code == 0 and response_content and not tool_calls:
-            context.append({"role": "assistant", "content": response_content})
+            final_msg = {"role": "assistant", "content": response_content}
+            context.append(final_msg)
             if args.uuid:
                 success = dataServices.insert_message({
                     "conversation_uuid": args.uuid,
                     "role": "assistant",
                     "content": response_content
                 })
+                if isinstance(success, int) and not isinstance(success, bool):
+                    final_msg["id"] = success
                 if not success:
                     print(f"\n{C_WARNING}Advertencia:{C_RESET} No se pudo guardar la respuesta del asistente en la base de datos.")
 
