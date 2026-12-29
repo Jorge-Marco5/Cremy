@@ -22,6 +22,7 @@ from prompt_toolkit.filters import has_completions
 from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from cremy.utils.format_time import format_duration
 from cremy.core.chat_service import send_chat_request, clear_context, context
+from cremy.core.config_service import config_service
 from cremy.core.environment import EnvironmentRules, env_manager
 from cremy.core.paths import get_app_paths_summary
 from cremy.gui.render import render_message
@@ -450,7 +451,8 @@ def delete_chat(args):
 def show_env(args=None):
     """Muestra las rutas globales de Cremy, reglas configuradas y entorno activo."""
     paths = get_app_paths_summary()
-    rules = EnvironmentRules.from_config()
+    active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+    rules = active_env.rules if active_env is not None else EnvironmentRules.from_config()
 
     table_paths = Table(
         title=f"[bold {CatppuccinMocha.MAUVE}]Rutas Globales de Cremy (PlatformDirs)[/bold {CatppuccinMocha.MAUVE}]",
@@ -458,10 +460,13 @@ def show_env(args=None):
         border_style=CatppuccinMocha.SURFACE1,
         show_lines=False,
     )
-    table_paths.add_column("Recurso", style=f"bold {CatppuccinMocha.TEAL}", min_width=18)
+    table_paths.add_column("Recurso", style=f"bold {CatppuccinMocha.TEAL}", min_width=22)
     table_paths.add_column("Ruta", justify="left")
-    table_paths.add_row("Configuración", paths["config_file"])
+    table_paths.add_row("Settings (global)", paths["settings_file"])
+    table_paths.add_row("Instrucciones (AGENTS.md)", paths["instructions_file"])
     table_paths.add_row("Base de datos", paths["database_file"])
+    table_paths.add_row("Estado (uso)", paths["usage_file"])
+    table_paths.add_row("Caché de modelos", paths["models_cache_file"])
     table_paths.add_row("Workspaces", paths["workspaces_dir"])
     table_paths.add_row("Tools personalizadas", paths["custom_tools_dir"])
     table_paths.add_row("Caché efímero", paths["ephemeral_dir"])
@@ -505,6 +510,148 @@ def show_env(args=None):
 
     console.print()
     return 0
+
+
+def show_config(args=None):
+    """Muestra la configuración efectiva fusionada, su origen por clave, capas Markdown y advertencias de seguridad."""
+    from pathlib import Path
+    from rich.panel import Panel
+
+    active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+    project_arg = getattr(args, "project", None) if args is not None else None
+    project_dir = Path(project_arg).expanduser().resolve() if project_arg else (active_env.project_dir if active_env else None)
+    workspace_dir = active_env.workspace_dir if active_env else None
+
+    resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
+    settings = resolved.settings
+    sources = resolved.sources
+
+    table_cfg = Table(
+        title=f"[bold {CatppuccinMocha.MAUVE}]Configuración Efectiva de Cremy[/bold {CatppuccinMocha.MAUVE}]",
+        header_style=f"bold {CatppuccinMocha.BLUE}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_cfg.add_column("Clave", style=f"bold {CatppuccinMocha.TEAL}", min_width=24)
+    table_cfg.add_column("Valor", justify="left")
+    table_cfg.add_column("Origen", style=CatppuccinMocha.YELLOW, justify="center")
+
+    rows = [
+        ("url", settings.get("url"), sources.get("url", "default")),
+        ("model", settings.get("model"), sources.get("model", "default")),
+        ("think", str(settings.get("think")), sources.get("think", "default")),
+        ("stream", str(settings.get("stream")), sources.get("stream", "default")),
+        ("max_iterations", str(settings.get("max_iterations")), sources.get("max_iterations", "default")),
+        ("tools.enabled", str(settings.get("tools", {}).get("enabled", True)), sources.get("tools.enabled", "default")),
+        ("sandbox.mode", str(settings.get("environment", {}).get("sandbox", {}).get("mode", "auto")), sources.get("environment.sandbox.mode", "default")),
+        ("sandbox.allow_network", str(settings.get("environment", {}).get("sandbox", {}).get("allow_network", False)), sources.get("environment.sandbox.allow_network", "default")),
+        ("sandbox.require_bwrap", str(settings.get("environment", {}).get("sandbox", {}).get("require_bwrap", False)), sources.get("environment.sandbox.require_bwrap", "default")),
+        ("max_file_size_bytes", format_bytes(settings.get("environment", {}).get("max_file_size_bytes", 0)), sources.get("environment.max_file_size_bytes", "default")),
+    ]
+    for key, val, src in rows:
+        table_cfg.add_row(key, str(val), src)
+
+    for opt_k, opt_v in (settings.get("options") or {}).items():
+        table_cfg.add_row(f"options.{opt_k}", str(opt_v), sources.get(f"options.{opt_k}", "global"))
+
+    console.print()
+    console.print(table_cfg)
+
+    table_layers = Table(
+        title=f"[bold {CatppuccinMocha.GREEN}]Capas de Comportamiento (Markdown)[/bold {CatppuccinMocha.GREEN}]",
+        header_style=f"bold {CatppuccinMocha.GREEN}",
+        border_style=CatppuccinMocha.SURFACE1,
+        show_lines=False,
+    )
+    table_layers.add_column("Ámbito", style=f"bold {CatppuccinMocha.PEACH}", min_width=12)
+    table_layers.add_column("Archivo", justify="left")
+    table_layers.add_column("Tamaño", justify="right")
+
+    for layer in resolved.instructions:
+        path_str = str(layer.path) if layer.path else "(valor por defecto integrado)"
+        table_layers.add_row(layer.scope, path_str, f"{len(layer.content)} chars")
+
+    console.print()
+    console.print(table_layers)
+
+    if project_dir is not None:
+        trust_label = f"[bold {CatppuccinMocha.GREEN}]Confiable[/]" if resolved.project_trusted else f"[bold {CatppuccinMocha.YELLOW}]No confiable (seguro por defecto)[/]"
+        console.print(f"\n[bold]Proyecto evaluado:[/] {project_dir} — Estado: {trust_label}")
+
+    if resolved.security_warnings:
+        warn_lines = [f"• [bold]{w.key}[/] ({w.scope}): {w.reason}" for w in resolved.security_warnings]
+        console.print()
+        console.print(
+            Panel(
+                "\n".join(warn_lines),
+                title=f"[bold {CatppuccinMocha.YELLOW}]Overrides bloqueados por seguridad[/]",
+                border_style=CatppuccinMocha.YELLOW,
+                expand=False,
+            )
+        )
+
+    console.print()
+    return 0
+
+
+def config_handler(args):
+    """Despachador del subcomando CLI 'cremy config'."""
+    from pathlib import Path
+    action = getattr(args, "config_action", None) or "show"
+
+    if action == "show":
+        return show_config(args)
+
+    if action == "paths":
+        return show_env(args)
+
+    if action == "init":
+        scope = getattr(args, "scope", "project") or "project"
+        project_arg = getattr(args, "project", None)
+        try:
+            if scope == "project":
+                target_proj = Path(project_arg).expanduser().resolve() if project_arg else Path.cwd()
+                created = config_service.init_scope("project", project_dir=target_proj)
+            elif scope == "workspace":
+                active_env = env_manager.get_current() if env_manager.has_active_environment() else None
+                if active_env is None:
+                    print(f"{C_ERROR}Error: No hay un workspace activo. Ejecuta esto desde una sesión o indica scope 'project'/'global'.{C_RESET}")
+                    return 1
+                created = config_service.init_scope("workspace", workspace_dir=active_env.workspace_dir)
+            else:
+                created = config_service.init_scope("global")
+
+            if created:
+                print(f"\n{C_SUCCESS}Archivos de configuración inicializados ({scope}):{C_RESET}")
+                for p in created:
+                    print(f"  • {C_INFO}{p}{C_RESET}")
+            else:
+                print(f"\n{C_WARNING}Los archivos de configuración para '{scope}' ya existían; no se sobrescribió nada.{C_RESET}")
+            return 0
+        except Exception as exc:
+            print(f"{C_ERROR}Error al inicializar configuración ({scope}): {exc}{C_RESET}")
+            return 1
+
+    if action == "trust":
+        target = Path(getattr(args, "path", ".") or ".").expanduser().resolve()
+        if not target.exists() or not target.is_dir():
+            print(f"{C_ERROR}Error: La ruta '{target}' no existe o no es un directorio.{C_RESET}")
+            return 1
+        trusted_path = config_service.trust_project(target)
+        print(f"\n{C_SUCCESS}Proyecto marcado como confiable:{C_RESET} {C_INFO}{trusted_path}{C_RESET}")
+        return 0
+
+    if action == "untrust":
+        target = Path(getattr(args, "path", ".") or ".").expanduser().resolve()
+        removed = config_service.untrust_project(target)
+        if removed:
+            print(f"\n{C_SUCCESS}Confianza revocada para:{C_RESET} {C_INFO}{target}{C_RESET}")
+        else:
+            print(f"\n{C_WARNING}El proyecto '{target}' no estaba en la lista de confianza.{C_RESET}")
+        return 0
+
+    print(f"{C_ERROR}Acción de configuración desconocida: '{action}'.{C_RESET}")
+    return 1
 
 def select_conversation():
     """

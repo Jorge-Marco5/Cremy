@@ -1,48 +1,41 @@
 import argparse
-import json
 import sys
-import os
+from cremy.core.config_service import config_service
 from cremy.core.core_service import (
     instant_req, chat, continue_chat, delete_chat, show_models,
     change_models, change_host, system_prompt, show_usage,
     show_options, set_option, reset_options, think_handler,
     show_tools, enable_tool, disable_tool, set_tool_confirmation,
-    toggle_tools_handler, max_iterations, web_config, render_banner, show_env
+    toggle_tools_handler, max_iterations, web_config, render_banner, show_env,
+    config_handler,
 )
 from cremy.core.paths import ensure_app_dirs, migrate_legacy_files
-from cremy.utils.helpers import file_path
 
-ensure_app_dirs()
-migrate_legacy_files()
+_bootstrapped = False
 
-try:
-    from cremy.tools.loader import load_custom_tools
-    load_custom_tools()
-except Exception:
-    pass
 
-try:
-    from extensions import init_tools
-    init_tools()
-except Exception:
-    pass
+def bootstrap_app() -> None:
+    """Inicializa directorios globales, migra configuración legacy y carga custom tools."""
+    global _bootstrapped
+    if _bootstrapped:
+        return
+    ensure_app_dirs()
+    migrate_legacy_files()
+    config_service.ensure_initialized()
 
-default_data = {
-    "app_name": "cremy",
-    "url": "http://localhost:11434",
-    "model": "ollama",
-    "think": False,
-    "stream": True,
-    "options": {},
-    "system_prompt": "Eres un asistente útil.",
-    "models": {},
-    "usage":{},
-    "max_iterations":5,
-}
+    try:
+        from cremy.tools.loader import load_custom_tools
+        load_custom_tools()
+    except Exception:
+        pass
 
-if not os.path.exists(file_path):
-    with open(file_path, "w") as file:
-        json.dump(default_data, file, indent=4)
+    try:
+        from extensions import init_tools
+        init_tools()
+    except Exception:
+        pass
+
+    _bootstrapped = True
 
 def add_options_arguments(subparser):
     """Añade argumentos opcionales de inferencia a un subparser."""
@@ -53,6 +46,7 @@ def add_options_arguments(subparser):
 
 def main():
     try:
+        bootstrap_app()
         parser = argparse.ArgumentParser(description="Herramienta CLI para usar modelos de IA locales Ollama con salida formato MD")
         subparsers = parser.add_subparsers(title="Funciones", dest="comando", help="Subcomandos disponibles")
 
@@ -140,6 +134,31 @@ def main():
 
         parser_env = subparsers.add_parser("env", help="Mostrar rutas globales de Cremy y configuración de entornos")
         parser_env.set_defaults(func=show_env)
+
+        parser_config = subparsers.add_parser("config", help="Inspeccionar, inicializar y gestionar configuración por capas")
+        config_subparsers = parser_config.add_subparsers(title="Acciones de configuración", dest="config_action")
+
+        cfg_show = config_subparsers.add_parser("show", help="Mostrar configuración efectiva, orígenes y capas Markdown")
+        cfg_show.add_argument("-p", "--project", help="Ruta del proyecto a evaluar junto con la configuración global")
+        cfg_show.set_defaults(func=config_handler)
+
+        cfg_init = config_subparsers.add_parser("init", help="Inicializar plantilla settings.json y AGENTS.md")
+        cfg_init.add_argument("--scope", choices=["global", "project", "workspace"], default="project", help="Ámbito a inicializar")
+        cfg_init.add_argument("-p", "--project", help="Ruta del proyecto (por defecto directorio actual para scope=project)")
+        cfg_init.set_defaults(func=config_handler)
+
+        cfg_trust = config_subparsers.add_parser("trust", help="Marcar un proyecto como confiable para permitir overrides de seguridad")
+        cfg_trust.add_argument("path", nargs="?", default=".", help="Ruta del proyecto (por defecto directorio actual)")
+        cfg_trust.set_defaults(func=config_handler)
+
+        cfg_untrust = config_subparsers.add_parser("untrust", help="Revocar confianza de un proyecto")
+        cfg_untrust.add_argument("path", nargs="?", default=".", help="Ruta del proyecto (por defecto directorio actual)")
+        cfg_untrust.set_defaults(func=config_handler)
+
+        cfg_paths = config_subparsers.add_parser("paths", help="Mostrar todas las rutas de configuración, estado y caché")
+        cfg_paths.set_defaults(func=config_handler)
+
+        parser_config.set_defaults(func=config_handler)
 
         args = parser.parse_args()
 

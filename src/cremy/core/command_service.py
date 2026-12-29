@@ -40,12 +40,14 @@ class CommandService:
         "help": "Muestra la guía de comandos slash y herramientas disponibles.",
         "tools": "Muestra el estado detallado de las herramientas del sistema.",
         "env": "Muestra el estado de los entornos activos (workspace, project y sandbox).",
+        "config": "Muestra la configuración efectiva, orígenes y capas AGENTS.md/CREMY.md.",
         "project": "Vincula o desvincula un proyecto del usuario (/project <ruta> o /project off).",
         "clear": "Limpia el contexto de la conversación en memoria.",
         "model": "Muestra o cambia temporalmente el modelo activo en la sesión.",
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
         "exit": "Termina la sesión interactiva.",
         "plan": "Planifica con cuidado antes de realizar una tarea.",
+        "init": "Inicia AGENTS.md y cremy/config.json base en ruta actual"
     }
 
     def is_command(self, text: Optional[str]) -> bool:
@@ -378,6 +380,11 @@ class CommandService:
         if cmd == "env":
             from cremy.core.core_service import show_env
             show_env(args)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if cmd == "config":
+            from cremy.core.core_service import show_config
+            show_config(args)
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "project":
