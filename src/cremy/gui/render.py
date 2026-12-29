@@ -357,7 +357,7 @@ def render_response(
         spinner.stop()
 
     if tokens > 0 and duration > 0:
-        print(f"\n{C_SUCCESS}AB: {C_RESET}{tokens} tokens  {C_TOOL}⌛︎: {C_RESET}{format_duration(duration)}  {C_TOOL}>>: {C_RESET}{round(tps, 2)} tk/s")
+        print(f"\n{C_SUCCESS}AB: {C_RESET}{tokens} tokens  {C_TOOL}⌛︎: {C_RESET}{format_duration(duration)}  {C_TOOL}>>: {C_RESET}{round(tps, 2)} tk/s\n")
     save_usage(agent, tokens, duration)
     return full_response_content, 0, tool_calls
 
