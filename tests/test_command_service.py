@@ -201,6 +201,65 @@ class TestCommandService(unittest.TestCase):
         self.assertTrue(result.should_skip_model)
         self.assertEqual(result.exit_code, 0)
 
+    def test_handle_session_command_plan_subcommands(self):
+        from cremy.core.chat_service import plan_manager
+        from cremy.core.planner import PlanStep, TaskPlan
+
+        plan_manager.reset_memory()
+        args = argparse.Namespace(model="qwen2.5:1.5b", uuid=None)
+
+        # /plan status sin plan activo
+        res_empty = self.cmd_svc.handle_session_command("plan", "status", args)
+        self.assertTrue(res_empty.handled)
+        self.assertTrue(res_empty.should_skip_model)
+
+        # Cargar un plan y probar done / skip / clear
+        plan_manager.set_plan(
+            TaskPlan(
+                goal="Test plan",
+                status="approved",
+                steps=[PlanStep(id=1, title="Paso 1"), PlanStep(id=2, title="Paso 2")],
+            )
+        )
+        res_done = self.cmd_svc.handle_session_command("plan", "done 1 Listo", args)
+        self.assertEqual(res_done.exit_code, 0)
+        self.assertEqual(plan_manager.active_plan.steps[0].status, "done")
+        self.assertEqual(plan_manager.active_plan.steps[0].result_summary, "Listo")
+
+        res_skip = self.cmd_svc.handle_session_command("plan", "skip 2", args)
+        self.assertEqual(res_skip.exit_code, 0)
+        self.assertEqual(plan_manager.active_plan.status, "completed")
+
+        res_clear = self.cmd_svc.handle_session_command("plan", "clear", args)
+        self.assertEqual(res_clear.exit_code, 0)
+        self.assertIsNone(plan_manager.active_plan)
+
+    @patch("questionary.select")
+    @patch("cremy.core.chat_service.send_chat_request")
+    def test_handle_session_command_plan_create_and_approve(self, mock_send, mock_select):
+        from cremy.core.chat_service import plan_manager
+
+        plan_manager.reset_memory()
+
+        def fake_send(args, user_input=None, images=None, read_only_tools=False, capture_response=None):
+            self.assertTrue(read_only_tools)
+            if isinstance(capture_response, dict):
+                capture_response["content"] = (
+                    '```json\n{"goal": "Crear API", "steps": [{"title": "Definir rutas"}], "verification": ["Tests"]}\n```'
+                )
+            return 0
+
+        mock_send.side_effect = fake_send
+        mock_select.return_value.ask.return_value = "approve_only"
+
+        args = argparse.Namespace(model="qwen2.5:1.5b", uuid=None)
+        res = self.cmd_svc.handle_session_command("plan", "Crear API", args)
+        self.assertEqual(res.exit_code, 0)
+        self.assertIsNotNone(plan_manager.active_plan)
+        self.assertEqual(plan_manager.active_plan.status, "approved")
+        self.assertEqual(plan_manager.active_plan.steps[0].title, "Definir rutas")
+        plan_manager.reset_memory()
+
 
 class TestCoreServiceCommandIntegration(unittest.TestCase):
 

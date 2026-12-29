@@ -62,6 +62,8 @@ python main.py
 
 [**3. Configuración por Capas y AGENTS.md**](./docs/configuration.md)
 
+[**4. Memoria de Contexto y Planificación (`/plan`)**](./docs/memory_and_planning.md)
+
 ## Configuracion y uso
 
 > **Nota:** Todos los ejemplos a continuación pueden ejecutarse anteponiendo `uv run` (ej. `uv run main.py <accion>` o `uv run Cremy <accion>`), usando `./cremy <accion>`, o directamente con `python main.py <accion>` si ya activaste el entorno virtual (`.venv`).

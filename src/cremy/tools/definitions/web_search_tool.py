@@ -25,6 +25,7 @@ class WebSearchTool(BaseTool):
     name = "web_search"
     aliases = ["search", "web"]
     primary_arg = "query"
+    read_only = True
     description = (
         "Busca información actualizada, hechos verificables, noticias recientes o documentación externa en la web. "
         "Úsala para eventos actuales, precios, documentación reciente o verificaciones; "

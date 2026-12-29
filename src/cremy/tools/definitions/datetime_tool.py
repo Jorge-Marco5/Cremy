@@ -20,6 +20,7 @@ class DateTimeTool(BaseTool):
     }
     require_confirmation = False
     enabled_by_default = True
+    read_only = True
 
     def execute(self, **kwargs) -> Dict[str, Any]:
         fmt = kwargs.get("format") or "%Y-%m-%d %H:%M:%S"

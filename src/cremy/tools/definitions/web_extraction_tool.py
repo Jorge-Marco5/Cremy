@@ -58,6 +58,7 @@ class WebExtractionTool(BaseTool):
     name = "web_extraction"
     aliases = ["extraction", "extract"]
     primary_arg = "urls"
+    read_only = True
     description = (
         "Extrae contenido limpio de una URL o un lote de hasta 20 URLs en una sola solicitud. "
         "Las URLs exitosas aparecen en 'results' y las fallidas en 'failed_results'."

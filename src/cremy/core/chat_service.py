@@ -3,6 +3,7 @@ from cremy.gui.render import render_response
 import urllib.request
 from cremy.persistence.db import DataService
 from cremy.core.context_manager import ContextManager
+from cremy.core.planner import PlanManager
 import json
 from cremy.gui.theme import (
     C_ERROR,
@@ -20,16 +21,19 @@ global_model = ''
 
 context = []
 context_manager = ContextManager(messages_store=context)
+plan_manager = PlanManager()
 
 def clear_context():
-    """Limpia el historial del chat y la memoria compactada."""
+    """Limpia el historial del chat, la memoria compactada y el plan activo en memoria."""
     context_manager.clear()
+    plan_manager.reset_memory()
 
 def _build_messages_payload(
     messages_list,
     supports_vision,
     memory_summary=None,
     prune_old_tools=False,
+    plan_block=None,
 ):
     """Construye el payload de mensajes formateado para la API de Ollama."""
     from cremy.core.config_service import config_service
@@ -62,6 +66,12 @@ def _build_messages_payload(
 
     if effective_summary:
         sys_parts.append(str(effective_summary))
+
+    effective_plan_block = plan_block
+    if effective_plan_block is None and messages_list is context:
+        effective_plan_block = plan_manager.get_active_system_block()
+    if effective_plan_block:
+        sys_parts.append(str(effective_plan_block))
 
     messages_payload = []
     if sys_parts:
@@ -112,7 +122,13 @@ def compact_active_context(args, force: bool = False):
     )
 
 
-def send_chat_request(args, user_input=None, images=None):
+def send_chat_request(
+    args,
+    user_input=None,
+    images=None,
+    read_only_tools: bool = False,
+    capture_response=None,
+):
     """Realiza una peticion '/api/chat' a la API de Ollama."""
     try:
         url_base = get_config("url")
@@ -240,7 +256,11 @@ def send_chat_request(args, user_input=None, images=None):
         from cremy.gui.tools_view import ask_tool_confirmation, render_tool_result
 
         tools_cfg = get_tools_config()
-        active_tools = registry.get_active_tools_schemas(tools_cfg) if supports_tools else []
+        active_tools = (
+            registry.get_active_tools_schemas(tools_cfg, read_only_only=bool(read_only_tools))
+            if supports_tools
+            else []
+        )
 
         prune_old = bool(memory_cfg.get("prune_old_tool_outputs", True))
         messages_payload = _build_messages_payload(
@@ -331,6 +351,15 @@ def send_chat_request(args, user_input=None, images=None):
                             "success": False,
                             "error": args_parse_error,
                             "error_type": "InvalidArgumentsError",
+                        }
+                        render_tool_result(t_name or "desconocida", exec_res["error"], is_error=True)
+                    elif read_only_tools and not registry.is_tool_read_only(t_name):
+                        exec_res = {
+                            "success": False,
+                            "error": (
+                                f"La herramienta '{t_name}' está bloqueada en modo planificación (solo lectura)."
+                            ),
+                            "error_type": "ReadOnlyModeError",
                         }
                         render_tool_result(t_name or "desconocida", exec_res["error"], is_error=True)
                     elif not registry.is_tool_enabled(t_name, tools_cfg):
@@ -444,6 +473,10 @@ def send_chat_request(args, user_input=None, images=None):
                     final_msg["id"] = success
                 if not success:
                     print(f"\n{C_WARNING}Advertencia:{C_RESET} No se pudo guardar la respuesta del asistente en la base de datos.")
+
+        if isinstance(capture_response, dict):
+            capture_response["content"] = response_content or ""
+            capture_response["exit_code"] = exit_code
 
         return exit_code
     except Exception as e:

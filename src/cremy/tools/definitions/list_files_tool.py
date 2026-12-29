@@ -7,6 +7,7 @@ class ListFilesTool(BaseTool):
     name = "list_files"
     aliases = ["ls", "tree"]
     primary_arg = "path"
+    read_only = True
     description = (
         "Lista los archivos y subdirectorios dentro del entorno 'workspace' o 'project', "
         "respetando las reglas de seguridad configuradas."
