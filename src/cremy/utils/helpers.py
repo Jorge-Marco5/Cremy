@@ -1,55 +1,87 @@
 import json
-import os
 import sys
+from copy import deepcopy
 from pathlib import Path
-from cremy.core.paths import CONFIG_FILE, LEGACY_BASE_DIR
+from typing import Any, Dict, Optional, Tuple
+
+from cremy.core.config_schema import DEFAULT_ENVIRONMENT_CONFIG
+from cremy.core.config_service import config_service
+from cremy.core.paths import LEGACY_BASE_DIR, SETTINGS_FILE
 
 BASE_DIR = LEGACY_BASE_DIR
-file_path = str(CONFIG_FILE)
+file_path = str(SETTINGS_FILE)
 
 
-def read_config():
+def _get_active_env_dirs() -> Tuple[Optional[Path], Optional[Path]]:
+    """Obtiene (project_dir, workspace_dir) del entorno activo si existe una sesión iniciada."""
     try:
-        if not os.path.exists(file_path):
-            return {}
-        with open(file_path, "r") as f:
-            return json.load(f)
-    except json.JSONDecodeError:
+        from cremy.core.environment import env_manager
+
+        if env_manager.has_active_environment():
+            env = env_manager.get_current()
+            return env.project_dir, env.workspace_dir
+    except Exception:
+        pass
+    return None, None
+
+
+def read_config() -> Dict[str, Any]:
+    """Lee la configuración global consolidada (adaptador retrocompatible sobre ConfigService)."""
+    try:
+        resolved = config_service.resolve()
+        data = deepcopy(resolved.settings)
+        data["system_prompt"] = config_service.get_global_instructions()
+        data["models"] = config_service.get_models_cache()
+        data["usage"] = config_service.get_usage()
+        data["tools_config"] = deepcopy(data.get("tools", {}))
+        return data
+    except Exception:
         return {}
 
-def write_config(key: str, value):
+
+def write_config(key: str, value: Any) -> None:
+    """Persiste un valor en el almacén global correspondiente (settings, AGENTS.md, caché o estado)."""
     try:
-        current = read_config()
-        current[key] = value
-        Path(file_path).parent.mkdir(parents=True, exist_ok=True)
-        with open(file_path, "w") as f:
-            json.dump(current, f, indent=4)
+        if key == "models":
+            config_service.save_models_cache(value if isinstance(value, dict) else {})
+            return
+        if key == "usage":
+            config_service.save_usage_dict(value if isinstance(value, dict) else {})
+            return
+        if key == "system_prompt":
+            config_service.write_global_instructions(str(value or ""))
+            return
+        config_service.update_scope_setting(key, value, scope="global")
     except Exception as e:
         print(f"Error al guardar la configuración: {e}")
 
 
-def get_config(key: str):
+def get_config(key: str) -> Any:
+    """Obtiene un valor de configuración respetando la jerarquía activa (Global -> Proyecto -> Workspace)."""
     try:
-        current = read_config()
-        return current.get(key)
+        if key == "models":
+            return config_service.get_models_cache()
+        if key == "usage":
+            return config_service.get_usage()
+        if key == "system_prompt":
+            return config_service.get_global_instructions()
+
+        project_dir, workspace_dir = _get_active_env_dirs()
+        resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
+        if key == "tools_config":
+            return resolved.settings.get("tools")
+        return resolved.settings.get(key)
     except Exception as e:
         print(f"Error al obtener la configuración: {e}")
         return None
 
+
 def save_usage(model, tokens, duration):
+    """Guarda o actualiza estadísticas de uso en state/usage.json."""
     try:
-        """Guardar o actualizar estadísticas de uso en config.json"""
-        usage = get_config("usage") or {}
-        if model not in usage:
-            usage[model] = {}
-        total_tokens = usage.get(model, {}).get("tokens", 0)
-        total_duration = usage.get(model, {}).get("duration", 0)
-        usage[model]["tokens"] = total_tokens + (tokens or 0)
-        usage[model]["duration"] = total_duration + (duration or 0)
-        write_config("usage", usage)
+        config_service.record_usage(model, tokens, duration)
     except Exception as e:
         print(f"Error al guardar las estadísticas de uso: {e}")
-
 
 
 def clear_active_line(text: str, width: int):
@@ -61,6 +93,7 @@ def clear_active_line(text: str, width: int):
         sys.stdout.write(f"\033[{num_rows - 1}A")
     sys.stdout.write("\r\033[J")
     sys.stdout.flush()
+
 
 def parse_option_value(value: str):
     """Convierte un string de la CLI al tipo adecuado (bool, int, float o str)."""
@@ -90,11 +123,14 @@ def parse_option_value(value: str):
         pass
     return value.strip()
 
+
 SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+
 
 def encode_image(image_path: str) -> str:
     """Valida y codifica un archivo de imagen en Base64 para la API de Ollama."""
     import base64
+
     path = Path(image_path).expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"No se encontró el archivo de imagen: '{image_path}'")
@@ -103,6 +139,7 @@ def encode_image(image_path: str) -> str:
         raise ValueError(f"Extensión no soportada '{path.suffix}'. Formatos soportados: {exts}")
     with open(path, "rb") as f:
         return base64.b64encode(f.read()).decode("utf-8")
+
 
 def parse_interactive_image_input(user_input: str) -> tuple:
     """
@@ -121,6 +158,7 @@ def parse_interactive_image_input(user_input: str) -> tuple:
 
     rest = parts[1].strip()
     import shlex
+
     try:
         tokens = shlex.split(rest)
     except ValueError:
@@ -137,6 +175,7 @@ def parse_interactive_image_input(user_input: str) -> tuple:
 
     return prompt, [img_path]
 
+
 def format_bytes(size_bytes: int) -> str:
     """Convierte bytes a formato legible (B, KB, MB, GB)."""
     if size_bytes is None:
@@ -151,113 +190,83 @@ def format_bytes(size_bytes: int) -> str:
         size /= 1024.0
     return f"{size:.2f} PB"
 
-def get_tools_config() -> dict:
-    """Obtiene la configuración de herramientas asegurando valores por defecto."""
-    from cremy.tools.registry import registry
-    cfg = get_config("tools_config")
-    default_cfg = registry.get_default_tools_config()
-    if not isinstance(cfg, dict):
-        cfg = default_cfg
-        write_config("tools_config", cfg)
-        return cfg
 
+def get_tools_config() -> dict:
+    """Obtiene la configuración efectiva de herramientas (completando defaults del registro)."""
+    from cremy.tools.registry import registry
+
+    project_dir, workspace_dir = _get_active_env_dirs()
+    resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
+    cfg = deepcopy(resolved.settings.get("tools") or {})
+    default_cfg = registry.get_default_tools_config()
+
+    cfg.setdefault("enabled", default_cfg["enabled"])
+    cfg.setdefault("require_confirmation", default_cfg["require_confirmation"])
     tools = cfg.setdefault("tools", {})
-    updated = False
+
     for tool_name, defaults in default_cfg["tools"].items():
-        if tool_name not in tools:
-            tools[tool_name] = defaults
-            updated = True
-    if updated:
-        write_config("tools_config", cfg)
+        if tool_name not in tools or not isinstance(tools[tool_name], dict):
+            tools[tool_name] = deepcopy(defaults)
+        else:
+            tools[tool_name].setdefault("enabled", defaults["enabled"])
+            tools[tool_name].setdefault("require_confirmation", defaults["require_confirmation"])
+
     return cfg
 
-def update_tool_setting(tool_name: str, enabled: bool = None, require_confirmation: bool = None) -> dict:
-    """Actualiza la configuración de una herramienta específica."""
-    cfg = get_tools_config()
+
+def update_tool_setting(
+    tool_name: str, enabled: bool = None, require_confirmation: bool = None
+) -> dict:
+    """Actualiza la configuración global de una herramienta específica en settings.json."""
+    from cremy.tools.registry import registry
+
+    global_resolved = config_service.resolve()
+    cfg = deepcopy(global_resolved.settings.get("tools") or registry.get_default_tools_config())
+    default_cfg = registry.get_default_tools_config()
     tools = cfg.setdefault("tools", {})
-    if tool_name not in tools:
+    for name, defaults in default_cfg["tools"].items():
+        tools.setdefault(name, deepcopy(defaults))
+
+    if tool_name not in tools or not isinstance(tools[tool_name], dict):
         tools[tool_name] = {}
     if enabled is not None:
         tools[tool_name]["enabled"] = bool(enabled)
     if require_confirmation is not None:
         tools[tool_name]["require_confirmation"] = bool(require_confirmation)
-    write_config("tools_config", cfg)
+
+    config_service.update_scope_setting("tools", cfg, scope="global")
     return cfg
 
+
 def toggle_tools_global(enabled: bool = None) -> bool:
-    """Activa o desactiva el uso de tools globalmente."""
-    cfg = get_tools_config()
+    """Activa o desactiva el uso de tools globalmente en settings.json."""
+    from cremy.tools.registry import registry
+
+    global_resolved = config_service.resolve()
+    cfg = deepcopy(global_resolved.settings.get("tools") or registry.get_default_tools_config())
     if enabled is not None:
         cfg["enabled"] = bool(enabled)
     else:
         cfg["enabled"] = not cfg.get("enabled", True)
-    write_config("tools_config", cfg)
+    config_service.update_scope_setting("tools", cfg, scope="global")
     return cfg["enabled"]
 
 
-DEFAULT_ENVIRONMENT_CONFIG = {
-    "workspace_auto_cleanup_on_delete": True,
-    "max_file_size_bytes": 2 * 1024 * 1024,
-    "blocked_project_patterns": [
-        ".git",
-        ".env",
-        ".env.*",
-        "*.pem",
-        "*.key",
-        "id_rsa*",
-    ],
-    "sandbox": {
-        "mode": "auto",
-        "allow_network": False,
-        "default_timeout": 15,
-        "max_timeout": 120,
-        "require_bwrap": False,
-    },
-}
-
-
 def get_environment_config() -> dict:
-    """Obtiene la configuración global de entornos completando valores por defecto."""
-    raw_cfg = get_config("environment")
-    merged = {
-        "workspace_auto_cleanup_on_delete": DEFAULT_ENVIRONMENT_CONFIG["workspace_auto_cleanup_on_delete"],
-        "max_file_size_bytes": DEFAULT_ENVIRONMENT_CONFIG["max_file_size_bytes"],
-        "blocked_project_patterns": list(DEFAULT_ENVIRONMENT_CONFIG["blocked_project_patterns"]),
-        "sandbox": dict(DEFAULT_ENVIRONMENT_CONFIG["sandbox"]),
-    }
-    if not isinstance(raw_cfg, dict):
-        return merged
-
-    if "workspace_auto_cleanup_on_delete" in raw_cfg:
-        merged["workspace_auto_cleanup_on_delete"] = bool(raw_cfg["workspace_auto_cleanup_on_delete"])
-    if isinstance(raw_cfg.get("max_file_size_bytes"), int) and raw_cfg["max_file_size_bytes"] > 0:
-        merged["max_file_size_bytes"] = raw_cfg["max_file_size_bytes"]
-    if isinstance(raw_cfg.get("blocked_project_patterns"), list):
-        merged["blocked_project_patterns"] = [str(p) for p in raw_cfg["blocked_project_patterns"]]
-
-    raw_sbx = raw_cfg.get("sandbox")
-    if isinstance(raw_sbx, dict):
-        if raw_sbx.get("mode") in ("auto", "bwrap", "restricted"):
-            merged["sandbox"]["mode"] = raw_sbx["mode"]
-        if "allow_network" in raw_sbx:
-            merged["sandbox"]["allow_network"] = bool(raw_sbx["allow_network"])
-        if isinstance(raw_sbx.get("default_timeout"), int) and raw_sbx["default_timeout"] > 0:
-            merged["sandbox"]["default_timeout"] = raw_sbx["default_timeout"]
-        if isinstance(raw_sbx.get("max_timeout"), int) and raw_sbx["max_timeout"] > 0:
-            merged["sandbox"]["max_timeout"] = raw_sbx["max_timeout"]
-        if "require_bwrap" in raw_sbx:
-            merged["sandbox"]["require_bwrap"] = bool(raw_sbx["require_bwrap"])
-
-    return merged
+    """Obtiene la configuración efectiva de entornos (Global -> Proyecto -> Workspace)."""
+    project_dir, workspace_dir = _get_active_env_dirs()
+    resolved = config_service.resolve(project_dir=project_dir, workspace_dir=workspace_dir)
+    return deepcopy(resolved.settings.get("environment", DEFAULT_ENVIRONMENT_CONFIG))
 
 
 def update_environment_config(updates: dict) -> dict:
-    """Actualiza y persiste la configuración global de entornos en config.json."""
-    cfg = get_environment_config()
+    """Actualiza y persiste la configuración global de entornos en settings.json."""
+    global_resolved = config_service.resolve()
+    cfg = deepcopy(global_resolved.settings.get("environment", DEFAULT_ENVIRONMENT_CONFIG))
     for key, val in updates.items():
         if key == "sandbox" and isinstance(val, dict):
-            cfg["sandbox"].update(val)
+            cfg.setdefault("sandbox", {}).update(val)
         else:
             cfg[key] = val
-    write_config("environment", cfg)
+    config_service.update_scope_setting("environment", cfg, scope="global")
     return cfg

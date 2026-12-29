@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
+from cremy.core.config_schema import ResolvedConfig
+from cremy.core.config_service import config_service
 from cremy.core.paths import EPHEMERAL_DIR, WORKSPACES_DIR, ensure_app_dirs
 from cremy.tools.base import ToolExecutionError
 from cremy.utils.helpers import DEFAULT_ENVIRONMENT_CONFIG, get_environment_config
@@ -93,7 +95,7 @@ class SessionEnvironment:
     ):
         self.conversation_uuid = conversation_uuid
         self.ephemeral = ephemeral
-        self.rules = rules or EnvironmentRules.from_config()
+        self._custom_rules = rules is not None
 
         if workspace_dir is not None:
             self.workspace_dir = Path(workspace_dir).expanduser().resolve()
@@ -105,15 +107,11 @@ class SessionEnvironment:
 
         self.project_dir: Optional[Path] = None
         if project_dir is not None:
-            self.bind_project(str(project_dir))
+            self._validate_and_set_project(str(project_dir))
 
-    def ensure_workspace(self) -> Path:
-        """Asegura que el directorio del workspace exista en disco."""
-        self.workspace_dir.mkdir(parents=True, exist_ok=True)
-        return self.workspace_dir
+        self.rules = rules if rules is not None else self._resolve_rules()
 
-    def bind_project(self, path: str) -> Path:
-        """Valida y vincula un directorio de proyecto del usuario a la sesión."""
+    def _validate_and_set_project(self, path: str) -> Path:
         if not path or not str(path).strip():
             raise ValueError("Debes proporcionar una ruta válida para vincular el proyecto.")
         resolved = Path(str(path).strip()).expanduser().resolve()
@@ -124,9 +122,42 @@ class SessionEnvironment:
         self.project_dir = resolved
         return self.project_dir
 
+    def _resolve_rules(self) -> EnvironmentRules:
+        resolved = config_service.resolve(
+            project_dir=self.project_dir,
+            workspace_dir=self.workspace_dir,
+        )
+        return EnvironmentRules.from_config(resolved.settings.get("environment"))
+
+    def refresh_rules(self) -> EnvironmentRules:
+        """Recalcula las reglas de entorno según las capas activas (Global -> Proyecto -> Workspace)."""
+        if not self._custom_rules:
+            self.rules = self._resolve_rules()
+        return self.rules
+
+    def get_resolved_config(self, cli_overrides: Optional[Dict[str, Any]] = None) -> ResolvedConfig:
+        """Retorna la configuración completa resuelta para este entorno activo."""
+        return config_service.resolve(
+            project_dir=self.project_dir,
+            workspace_dir=self.workspace_dir,
+            cli_overrides=cli_overrides,
+        )
+
+    def ensure_workspace(self) -> Path:
+        """Asegura que el directorio del workspace exista en disco."""
+        self.workspace_dir.mkdir(parents=True, exist_ok=True)
+        return self.workspace_dir
+
+    def bind_project(self, path: str) -> Path:
+        """Valida y vincula un directorio de proyecto del usuario a la sesión."""
+        bound = self._validate_and_set_project(path)
+        self.refresh_rules()
+        return bound
+
     def unbind_project(self) -> None:
         """Desvincula el directorio de proyecto de la sesión actual."""
         self.project_dir = None
+        self.refresh_rules()
 
     def get_root(self, scope: str) -> Path:
         """Retorna el directorio raíz del entorno solicitado ('workspace' o 'project')."""
@@ -291,7 +322,7 @@ class EnvironmentManager:
         env = SessionEnvironment(
             conversation_uuid=str(conversation_uuid),
             project_dir=Path(project_path) if project_path else None,
-            rules=rules or EnvironmentRules.from_config(),
+            rules=rules,
             ephemeral=False,
         )
         env.ensure_workspace()
@@ -308,7 +339,7 @@ class EnvironmentManager:
         env = SessionEnvironment(
             conversation_uuid=None,
             project_dir=Path(project_path) if project_path else None,
-            rules=rules or EnvironmentRules.from_config(),
+            rules=rules,
             ephemeral=True,
         )
         self._current = env

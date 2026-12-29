@@ -25,6 +25,7 @@ def clear_context():
 
 def _build_messages_payload(messages_list, supports_vision):
     """Construye el payload de mensajes formateado para la API de Ollama."""
+    from cremy.core.config_service import config_service
     from cremy.core.environment import env_manager
 
     sys_prompt = get_config("system_prompt")
@@ -32,7 +33,19 @@ def _build_messages_payload(messages_list, supports_vision):
     if sys_prompt and str(sys_prompt).strip():
         sys_parts.append(str(sys_prompt).strip())
     if env_manager.has_active_environment():
-        sys_parts.append(env_manager.get_current().to_system_prompt_block())
+        active_env = env_manager.get_current()
+        layers = config_service.resolve_instructions(
+            project_dir=active_env.project_dir,
+            workspace_dir=active_env.workspace_dir,
+        )
+        for layer in layers:
+            if layer.scope == "project":
+                label = layer.path.name if layer.path else "project"
+                sys_parts.append(f"[Instrucciones del proyecto ({label})]\n{layer.content}")
+            elif layer.scope == "workspace":
+                label = layer.path.name if layer.path else "workspace"
+                sys_parts.append(f"[Instrucciones del workspace ({label})]\n{layer.content}")
+        sys_parts.append(active_env.to_system_prompt_block())
 
     messages_payload = []
     if sys_parts:
