@@ -21,7 +21,7 @@ class SandboxRules:
     mode: str = "auto"
     allow_network: bool = False
     default_timeout: int = 15
-    max_timeout: int = 120
+    max_timeout: int = 300
     require_bwrap: bool = False
 
 
@@ -59,7 +59,7 @@ class EnvironmentRules:
                 mode=str(sbx.get("mode", "auto")),
                 allow_network=bool(sbx.get("allow_network", False)),
                 default_timeout=int(sbx.get("default_timeout", 15)),
-                max_timeout=int(sbx.get("max_timeout", 120)),
+                max_timeout=int(sbx.get("max_timeout", 300)),
                 require_bwrap=bool(sbx.get("require_bwrap", False)),
             ),
         )

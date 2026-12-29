@@ -21,7 +21,7 @@ DEFAULT_ENVIRONMENT_CONFIG: Dict[str, Any] = {
         "mode": "auto",
         "allow_network": False,
         "default_timeout": 15,
-        "max_timeout": 120,
+        "max_timeout": 300,
         "require_bwrap": False,
     },
 }

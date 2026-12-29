@@ -36,6 +36,7 @@ WORKSPACES_DIR = DATA_DIR / "workspaces"
 CUSTOM_TOOLS_DIR = DATA_DIR / "tools"
 MODELS_CACHE_FILE = CACHE_DIR / "models.json"
 EPHEMERAL_DIR = CACHE_DIR / "ephemeral"
+SANDBOX_CACHE_DIR = CACHE_DIR / "sandbox"
 
 # Convenciones de nombres en Proyecto y Workspace
 PROJECT_CONFIG_DIRNAME = ".cremy"
@@ -94,6 +95,7 @@ def ensure_app_dirs() -> None:
         CUSTOM_TOOLS_DIR,
         CACHE_DIR,
         EPHEMERAL_DIR,
+        SANDBOX_CACHE_DIR,
     ):
         directory.mkdir(parents=True, exist_ok=True)
 

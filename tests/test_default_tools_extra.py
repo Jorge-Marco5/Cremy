@@ -12,6 +12,7 @@ from cremy.tools.definitions import BashTool, WebExtractionTool, WebSearchTool
 from cremy.tools.definitions.bash_tool import (
     _build_restricted_env,
     _build_shell_argv,
+    _collect_host_toolchain_mounts,
     detect_platform_shell,
 )
 from cremy.tools.definitions.web_search_tool import resolve_tavily_api_key
@@ -104,9 +105,45 @@ class TestBashAndWebDefaultTools(unittest.TestCase):
             workdir=self.proj_dir,
             tmp_dir=self.root / "tmp",
             allow_network=True,
+            cache_dir=self.root / "cache",
         )
         self.assertNotIn("--unshare-net", argv_net)
         self.assertIn(str(self.proj_dir), argv_net)
+        self.assertIn("UV_CACHE_DIR", argv_net)
+        self.assertIn("NPM_CONFIG_CACHE", argv_net)
+        self.assertIn("PNPM_STORE_DIR", argv_net)
+        if Path("/etc/resolv.conf").exists():
+            self.assertIn("/etc/resolv.conf", argv_net)
+
+    def test_collect_host_toolchain_mounts_excludes_sensitive_dirs(self):
+        fake_home = self.root / "fake_home"
+        uv_bin = fake_home / ".local" / "bin"
+        pnpm_dir = fake_home / ".local" / "share" / "pnpm"
+        ssh_dir = fake_home / ".ssh"
+        for d in (uv_bin, pnpm_dir, ssh_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        fake_path = os.pathsep.join([str(uv_bin), str(pnpm_dir), str(ssh_dir), str(fake_home)])
+        with patch("cremy.tools.definitions.bash_tool.Path.home", return_value=fake_home), \
+             patch.dict(os.environ, {"PATH": fake_path}, clear=False):
+            mounts, sandbox_path = _collect_host_toolchain_mounts()
+            mount_strs = [str(m) for m in mounts]
+            self.assertIn(str(uv_bin.resolve()), mount_strs)
+            self.assertIn(str(pnpm_dir.resolve()), mount_strs)
+            self.assertNotIn(str(ssh_dir.resolve()), mount_strs)
+            self.assertNotIn(str(fake_home.resolve()), mount_strs)
+            self.assertIn(str(uv_bin.resolve()), sandbox_path)
+            self.assertNotIn(str(ssh_dir.resolve()), sandbox_path)
+
+    def test_bash_allow_network_override_per_call_and_cache_env(self):
+        rules = EnvironmentRules(sandbox=SandboxRules(mode="restricted", allow_network=False, max_timeout=300))
+        env = SessionEnvironment(conversation_uuid="conv-net", workspace_dir=self.ws_dir, rules=rules)
+        tool = BashTool()
+
+        res = tool.run(_env=env, command="echo $UV_CACHE_DIR", target="workspace", allow_network=True)
+        self.assertTrue(res["success"])
+        self.assertTrue(res["result"]["allow_network"])
+        self.assertIn("uv", res["result"]["stdout"])
 
     def test_windows_shell_detection_argv_and_clean_env(self):
         with patch("cremy.tools.definitions.bash_tool.os.name", "nt"), \
