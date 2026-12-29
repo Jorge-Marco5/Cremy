@@ -47,7 +47,6 @@ class CommandService:
         "image": "(/img) Envia una imagen al modelo de IA para su analisis",
         "exit": "Termina la sesión interactiva.",
         "plan": "Planifica con cuidado antes de realizar una tarea.",
-        "init": "Inicia AGENTS.md y cremy/config.json base en ruta actual"
     }
 
     def is_command(self, text: Optional[str]) -> bool:
