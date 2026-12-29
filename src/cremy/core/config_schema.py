@@ -32,6 +32,15 @@ DEFAULT_TOOLS_CONFIG: Dict[str, Any] = {
     "tools": {},
 }
 
+DEFAULT_MEMORY_CONFIG: Dict[str, Any] = {
+    "enabled": True,
+    "compact_threshold": 0.70,
+    "keep_recent_turns": 4,
+    "max_tool_output_chars": 6000,
+    "prune_old_tool_outputs": True,
+    "summary_model": None,
+}
+
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "version": SCHEMA_VERSION,
     "app_name": "cremy",
@@ -43,6 +52,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "options": {},
     "tools": deepcopy(DEFAULT_TOOLS_CONFIG),
     "environment": deepcopy(DEFAULT_ENVIRONMENT_CONFIG),
+    "memory": deepcopy(DEFAULT_MEMORY_CONFIG),
 }
 
 SANDBOX_MODE_STRENGTH: Dict[str, int] = {
@@ -63,6 +73,7 @@ SETTINGS_TOP_KEYS = {
     "options",
     "tools",
     "environment",
+    "memory",
 }
 
 
@@ -353,6 +364,61 @@ def _merge_tools(
     return merged
 
 
+def _merge_memory(
+    base_memory: Dict[str, Any],
+    layer_memory: Dict[str, Any],
+    scope: str,
+    sources: Dict[str, str],
+) -> Dict[str, Any]:
+    merged = deepcopy(base_memory)
+
+    if "enabled" in layer_memory:
+        merged["enabled"] = bool(layer_memory["enabled"])
+        sources["memory.enabled"] = scope
+
+    if "compact_threshold" in layer_memory:
+        try:
+            val = float(layer_memory["compact_threshold"])
+            if 0.1 <= val <= 0.95:
+                merged["compact_threshold"] = val
+                sources["memory.compact_threshold"] = scope
+        except (TypeError, ValueError):
+            pass
+
+    if "keep_recent_turns" in layer_memory:
+        try:
+            val = int(layer_memory["keep_recent_turns"])
+            if val >= 1:
+                merged["keep_recent_turns"] = val
+                sources["memory.keep_recent_turns"] = scope
+        except (TypeError, ValueError):
+            pass
+
+    if "max_tool_output_chars" in layer_memory:
+        try:
+            val = int(layer_memory["max_tool_output_chars"])
+            if val >= 200:
+                merged["max_tool_output_chars"] = val
+                sources["memory.max_tool_output_chars"] = scope
+        except (TypeError, ValueError):
+            pass
+
+    if "prune_old_tool_outputs" in layer_memory:
+        merged["prune_old_tool_outputs"] = bool(layer_memory["prune_old_tool_outputs"])
+        sources["memory.prune_old_tool_outputs"] = scope
+
+    if "summary_model" in layer_memory:
+        raw_model = layer_memory["summary_model"]
+        if raw_model is None or (isinstance(raw_model, str) and not raw_model.strip()):
+            merged["summary_model"] = None
+            sources["memory.summary_model"] = scope
+        elif isinstance(raw_model, str):
+            merged["summary_model"] = raw_model.strip()
+            sources["memory.summary_model"] = scope
+
+    return merged
+
+
 def merge_settings_layer(
     base: Dict[str, Any],
     layer: Optional[Dict[str, Any]],
@@ -441,6 +507,15 @@ def merge_settings_layer(
                 restrict_security=restrict_security,
                 source_path=source_path,
                 warnings=warn_list,
+            )
+            continue
+
+        if key == "memory" and isinstance(val, dict):
+            merged["memory"] = _merge_memory(
+                merged.get("memory", deepcopy(DEFAULT_MEMORY_CONFIG)),
+                val,
+                scope,
+                sources,
             )
             continue
 
