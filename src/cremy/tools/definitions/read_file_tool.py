@@ -8,6 +8,7 @@ class ReadFileTool(BaseTool):
     name = "read_file"
     aliases = ["read", "cat"]
     primary_arg = "file_path"
+    read_only = True
     description = "Lee el contenido de un archivo de texto en el sistema de archivos local."
     parameters = {
         "type": "object",

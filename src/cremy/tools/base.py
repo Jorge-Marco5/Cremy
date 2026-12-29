@@ -32,6 +32,7 @@ class BaseTool(ABC):
     parameters: Dict[str, Any] = {}
     require_confirmation: bool = False
     enabled_by_default: bool = True
+    read_only: bool = False
     aliases: List[str] = []
     primary_arg: Optional[str] = None
     source: str = "core"

@@ -81,7 +81,11 @@ class ToolRegistry:
             }
         }
 
-    def get_active_tools_schemas(self, tools_config: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    def get_active_tools_schemas(
+        self,
+        tools_config: Optional[Dict[str, Any]] = None,
+        read_only_only: bool = False,
+    ) -> List[Dict[str, Any]]:
         """Retorna los esquemas de herramientas habilitadas para enviar a la API de Ollama."""
         cfg = tools_config or {}
         if not cfg.get("enabled", True):
@@ -91,12 +95,19 @@ class ToolRegistry:
         active_schemas = []
 
         for tool in self._tools.values():
+            if read_only_only and not getattr(tool, "read_only", False):
+                continue
             tool_setting = tools_settings.get(tool.name, {})
             is_enabled = tool_setting.get("enabled", tool.enabled_by_default)
             if is_enabled:
                 active_schemas.append(tool.to_ollama_tool())
 
         return active_schemas
+
+    def is_tool_read_only(self, tool_name: str) -> bool:
+        """Indica si una herramienta registrada está marcada explícitamente como solo lectura."""
+        tool = self.get_tool(tool_name)
+        return bool(tool and getattr(tool, "read_only", False))
 
     def is_tool_enabled(self, tool_name: str, tools_config: Optional[Dict[str, Any]] = None) -> bool:
         """Determina si una herramienta existe y está habilitada tanto a nivel global como individual."""

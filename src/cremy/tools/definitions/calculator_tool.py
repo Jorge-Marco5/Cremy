@@ -21,6 +21,7 @@ class CalculatorTool(BaseTool):
     }
     require_confirmation = False
     enabled_by_default = True
+    read_only = True
 
     # Operadores binarios y unarios soportados de forma segura
     _OPERATORS = {

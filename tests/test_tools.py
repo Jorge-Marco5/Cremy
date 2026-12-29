@@ -178,7 +178,21 @@ class TestTools(unittest.TestCase):
         self.assertTrue(res["success"])
         self.assertEqual(res["result"]["result"], 20)
 
+    def test_read_only_tools_filtering(self):
+        schemas = self.registry.get_active_tools_schemas({"enabled": True}, read_only_only=True)
+        names = {s["function"]["name"] for s in schemas}
 
+        self.assertIn("read_file", names)
+        self.assertIn("list_files", names)
+        self.assertIn("calculator", names)
+        self.assertNotIn("write_file", names)
+        self.assertNotIn("edit_file", names)
+        self.assertNotIn("delete_file", names)
+        self.assertNotIn("execute_bash", names)
+
+        self.assertTrue(self.registry.is_tool_read_only("read_file"))
+        self.assertFalse(self.registry.is_tool_read_only("write_file"))
+        self.assertFalse(self.registry.is_tool_read_only("execute_bash"))
 
 
 if __name__ == "__main__":
