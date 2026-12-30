@@ -6,18 +6,10 @@
 #   En Linux/Termux 'keyring' puede intentar instalar 'cryptography'/'cffi'.
 #   Si falla, puedes comentarlo; core/vault.py hace fallback automático a ~/.config/cremy/secrets/.env.
 
-colorama==0.4.6
-halo==0.0.31
 keyring>=25.7.0
-log-symbols==0.0.14
-markdown-it-py==4.2.0
-mdurl==0.1.2
 platformdirs>=4.12.4
 prompt-toolkit>=3.0.0
-pygments==2.20.0
+pygments>=2.18.0
 python-dotenv>=1.2.4
 questionary>=2.1.1
-rich==15.0.0
-six==1.17.0
-spinners==0.0.24
-termcolor==3.3.0
+rich>=14.0.0

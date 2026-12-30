@@ -8,25 +8,18 @@ authors = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "colorama==0.4.6",
-    "halo==0.0.31",
     "keyring>=25.7.0; sys_platform == 'win32' or sys_platform == 'darwin'",
-    "log-symbols==0.0.14",
-    "markdown-it-py==4.2.0",
-    "mdurl==0.1.2",
     "platformdirs>=4.12.4",
     "prompt-toolkit>=3.0.0",
-    "pygments==2.20.0",
+    "pygments>=2.18.0",
     "python-dotenv>=1.2.4",
     "questionary>=2.1.1",
-    "rich==15.0.0",
-    "six==1.17.0",
-    "spinners==0.0.24",
-    "termcolor==3.3.0",
+    "rich>=14.0.0",
 ]
 
 [project.optional-dependencies]
 keyring = ["keyring>=25.7.0"]
+dev = ["pytest>=8.0", "ruff>=0.8"]
 
 [project.scripts]
 cremy = "cremy.cli:main"
@@ -40,3 +33,7 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
