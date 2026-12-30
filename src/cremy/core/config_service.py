@@ -1,7 +1,7 @@
 import json
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from cremy.core import paths
 from cremy.core.config_schema import (
@@ -13,8 +13,13 @@ from cremy.core.config_schema import (
     SCHEMA_VERSION,
     SecurityWarning,
     get_default_settings,
+    get_default_value_for_key,
+    is_valid_setting_key,
     merge_settings_layer,
     normalize_settings,
+    set_nested_value,
+    unset_nested_value,
+    validate_and_coerce_setting,
 )
 
 
@@ -253,6 +258,85 @@ class ConfigService:
         )
         return current
 
+    def set_setting(
+        self,
+        dot_key: str,
+        raw_value: Any,
+        scope: str = "global",
+        *,
+        project_dir: Optional[Path] = None,
+        workspace_dir: Optional[Path] = None,
+    ) -> Tuple[Path, Any]:
+        """Valida, coerciona y persiste una clave dot-path en el ámbito especificado."""
+        clean_key = (dot_key or "").strip()
+        coerced_value = validate_and_coerce_setting(clean_key, raw_value)
+        clean_scope = scope.strip().lower()
+
+        if clean_scope == "global":
+            self.ensure_initialized()
+
+        current = self.read_scope_settings(
+            clean_scope, project_dir=project_dir, workspace_dir=workspace_dir
+        )
+        if clean_scope == "global" and not current:
+            current = get_default_settings()
+        elif not current:
+            current = {"version": SCHEMA_VERSION}
+
+        updated = set_nested_value(current, clean_key, coerced_value)
+        updated.setdefault("version", SCHEMA_VERSION)
+        target_path = self.write_scope_settings(
+            updated, scope=clean_scope, project_dir=project_dir, workspace_dir=workspace_dir
+        )
+        return target_path, coerced_value
+
+    def unset_setting(
+        self,
+        dot_key: str,
+        scope: str = "global",
+        *,
+        project_dir: Optional[Path] = None,
+        workspace_dir: Optional[Path] = None,
+    ) -> Tuple[Path, bool]:
+        """Elimina un override en el ámbito especificado (o restablece a default en 'global')."""
+        clean_key = (dot_key or "").strip()
+        if not is_valid_setting_key(clean_key):
+            raise ValueError(f"Clave de configuración desconocida o no editable: '{dot_key}'.")
+
+        clean_scope = scope.strip().lower()
+        target_path = self._resolve_scope_settings_path(
+            clean_scope, project_dir=project_dir, workspace_dir=workspace_dir
+        )
+
+        if clean_scope == "global":
+            self.ensure_initialized()
+            current = self.read_scope_settings("global") or get_default_settings()
+            has_default, default_val = get_default_value_for_key(clean_key)
+            if has_default:
+                updated = set_nested_value(current, clean_key, default_val)
+                updated.setdefault("version", SCHEMA_VERSION)
+                self.write_scope_settings(updated, scope="global")
+                return target_path, True
+            updated, removed = unset_nested_value(current, clean_key)
+            if removed:
+                updated.setdefault("version", SCHEMA_VERSION)
+                self.write_scope_settings(updated, scope="global")
+            return target_path, removed
+
+        current = self.read_scope_settings(
+            clean_scope, project_dir=project_dir, workspace_dir=workspace_dir
+        )
+        if not current:
+            return target_path, False
+
+        updated, removed = unset_nested_value(current, clean_key)
+        if removed:
+            updated.setdefault("version", SCHEMA_VERSION)
+            self.write_scope_settings(
+                updated, scope=clean_scope, project_dir=project_dir, workspace_dir=workspace_dir
+            )
+        return target_path, removed
+
     def init_scope(
         self,
         scope: str = "project",
@@ -470,6 +554,12 @@ class ConfigService:
             "environment.sandbox.default_timeout": "default",
             "environment.sandbox.max_timeout": "default",
             "environment.sandbox.require_bwrap": "default",
+            "memory.enabled": "default",
+            "memory.compact_threshold": "default",
+            "memory.keep_recent_turns": "default",
+            "memory.max_tool_output_chars": "default",
+            "memory.prune_old_tool_outputs": "default",
+            "memory.summary_model": "default",
         }
         warnings: List[SecurityWarning] = []
         loaded_files: List[Path] = []
