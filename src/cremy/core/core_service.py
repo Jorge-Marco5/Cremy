@@ -1,23 +1,12 @@
 from rich.markdown import Markdown
-from rich.live import Live
-from rich.syntax import Syntax
 from rich.table import Table
-from rich.console import Console, Group
-from rich.prompt import Prompt, Confirm
 import urllib.request
 import urllib.error
 import json
-import sys
-import os
 from halo import Halo
 from colorama import init, Fore, Style
 import questionary
 from questionary import Choice
-from prompt_toolkit import PromptSession
-from prompt_toolkit.shortcuts import CompleteStyle
-from prompt_toolkit.history import InMemoryHistory, FileHistory
-from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.filters import has_completions
 
 from cremy.utils.helpers import get_config, write_config, parse_option_value, parse_interactive_image_input, encode_image, format_bytes
 from cremy.utils.format_time import format_duration
@@ -26,13 +15,11 @@ from cremy.core.context_manager import sanitize_window_messages
 from cremy.core.config_service import config_service
 from cremy.core.environment import EnvironmentRules, env_manager
 from cremy.core.paths import get_app_paths_summary
-from cremy.gui.render import render_message
-from cremy.persistence.db import DataService
-from cremy.gui.render import render_conversation, render_banner, render_static_message
+from cremy.persistence.db import LazyDataServiceProxy
+from cremy.gui.render import render_conversation, render_banner
 from cremy.core.command_service import command_service
 from cremy.core.vault import set_secret
 from cremy.tools.registry import registry
-from cremy.gui.tools_view import render_tool_result
 from cremy.gui.theme import (
     CatppuccinMocha,
     CatppuccinMochaPygmentsStyle,
@@ -42,8 +29,6 @@ from cremy.gui.theme import (
     C_MUTED,
     C_RESET,
     C_SUCCESS,
-    C_SYSTEM,
-    C_TOOL,
     C_USER,
     C_WARNING,
     QUESTIONARY_MOCHA_STYLE,
@@ -54,7 +39,7 @@ from cremy.gui.input_prompt import _ask_prompt, historial, _reset_prompt_history
 
 init(autoreset=True)
 
-dataservice = DataService()
+dataservice = LazyDataServiceProxy()
 current_project = ''
 
 def instant_req(args):
@@ -297,7 +282,7 @@ def chat(args):
 
     stripped = initial_input.strip()
     if not stripped:
-        return True, 0
+        return 0
 
     # Evaluar si la entrada inicial es un comando slash
     if command_service.is_command(stripped):
@@ -770,6 +755,9 @@ def select_conversation():
     Seleccionar una conversacion guardada en la base de datos y retornar UUID
     """
     conversations = dataservice.show_all()
+    if not conversations:
+        print(f"\n{C_WARNING}No hay conversaciones guardadas.{C_RESET}")
+        return None
 
     choices = [
         Choice(
@@ -779,7 +767,7 @@ def select_conversation():
         for conversation in conversations
     ]
 
-    uuid = questionary.select("Selecciona un modelo:", choices=choices, style=QUESTIONARY_MOCHA_STYLE,).ask()
+    uuid = questionary.select("Selecciona una conversación:", choices=choices, style=QUESTIONARY_MOCHA_STYLE).ask()
 
     return uuid
 
@@ -825,7 +813,11 @@ def show_models(args):
             table.add_column("Contexto", justify="center")
             table.add_column("Capacidades Detectadas", justify="left")
 
-            sorted_models = sorted(models, key=lambda obj: obj['details']['context_length'], reverse=True)
+            sorted_models = sorted(
+                models,
+                key=lambda obj: (obj.get("details") or {}).get("context_length") or 0,
+                reverse=True,
+            )
 
             for m in sorted_models:
                 model_name = m.get("name") or m.get("model", "desconocido")
@@ -892,7 +884,7 @@ def show_models(args):
             print()
             console.print(table)
             print(f"\n{C_ASSISTANT}Modelo activo por defecto:{C_RESET} {C_SUCCESS}{current_default}{C_RESET}")
-            print(f"{C_WARNING}Tip: Cambia el modelo por defecto con: {C_INFO}python main.py change_model -m <nombre>{C_RESET}")
+            print(f"{C_WARNING}Tip: Cambia el modelo por defecto con: {C_INFO}cremy change_model{C_RESET}")
             return 0
 
     except urllib.error.HTTPError as e:
@@ -905,7 +897,7 @@ def show_models(args):
         print(f"{C_ERROR}{Style.BRIGHT}\nError de conexión con Ollama: {e.reason}{Style.RESET_ALL}")
         print(f"{C_WARNING}No se pudo contactar al servidor en: {C_USER}{url_base}{Style.RESET_ALL}")
         print(f"{C_WARNING}Verifica que el servicio esté corriendo con: {C_USER}ollama serve{Style.RESET_ALL}")
-        print(f"{C_WARNING}O cambia la URL configurada con: {C_USER}python main.py change_server -u <url>{Style.RESET_ALL}")
+        print(f"{C_WARNING}O cambia la URL configurada con: {C_USER}cremy change_host -u <url>{Style.RESET_ALL}")
         return 1
     except TimeoutError:
         spinner.stop()

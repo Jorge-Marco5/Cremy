@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 import json
 import urllib.request
 
@@ -76,7 +76,11 @@ def iter_ollama_events(response, stream: bool) -> Iterator[StreamEvent]:
         )
 
 
-def stream_ollama_chat(req: urllib.request.Request, stream: bool) -> Iterator[StreamEvent]:
+def stream_ollama_chat(
+    req: urllib.request.Request,
+    stream: bool,
+    timeout: Optional[float] = 120.0,
+) -> Iterator[StreamEvent]:
     """Abre la conexión HTTP con Ollama y produce eventos tipados de la respuesta."""
-    with urllib.request.urlopen(req) as response:
+    with urllib.request.urlopen(req, timeout=timeout) as response:
         yield from iter_ollama_events(response, stream=stream)

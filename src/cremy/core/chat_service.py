@@ -1,7 +1,7 @@
 from cremy.utils.helpers import get_config, get_memory_config, write_config
 from cremy.gui.render import render_response
 import urllib.request
-from cremy.persistence.db import DataService
+from cremy.persistence.db import LazyDataServiceProxy
 from cremy.core.context_manager import ContextManager
 from cremy.core.planner import PlanManager
 import json
@@ -15,7 +15,7 @@ from cremy.gui.theme import (
     C_WARNING,
 )
 
-dataServices = DataService()
+dataServices = LazyDataServiceProxy()
 
 global_model = ''
 
@@ -131,11 +131,12 @@ def send_chat_request(
 ):
     """Realiza una peticion '/api/chat' a la API de Ollama."""
     try:
+        global global_model
         url_base = get_config("url")
         stream = get_config("stream")
         models = get_config("models")
         model = args.model if args.model else get_config("model")
-        global_model = model
+        global_model = str(model) if model else ""
 
         if models and model not in models:
             clear_context()
