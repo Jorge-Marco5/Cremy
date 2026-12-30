@@ -13,10 +13,10 @@ log-symbols==0.0.14
 markdown-it-py==4.2.0
 mdurl==0.1.2
 platformdirs>=4.12.4
+prompt-toolkit>=3.0.0
 pygments==2.20.0
 python-dotenv>=1.2.4
 questionary>=2.1.1
-requests>=2.34.2
 rich==15.0.0
 six==1.17.0
 spinners==0.0.24
