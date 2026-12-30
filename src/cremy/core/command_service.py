@@ -374,12 +374,12 @@ class CommandService:
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "tools":
-            from cremy.core.core_service import show_tools
+            from cremy.core.tools_service import show_tools
             show_tools(args)
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "env":
-            from cremy.core.core_service import show_env
+            from cremy.core.config_views import show_env
             show_env(args)
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
@@ -513,7 +513,7 @@ class CommandService:
             run_interactive_config_editor,
         )
         from cremy.core.config_schema import CONFIG_CATEGORIES
-        from cremy.core.core_service import show_config
+        from cremy.core.config_views import show_config
 
         cleaned = (args_str or "").strip()
         if not cleaned:

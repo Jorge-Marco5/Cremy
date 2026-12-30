@@ -1,14 +1,29 @@
 import argparse
 import sys
 from cremy.core.config_service import config_service
-from cremy.core.core_service import (
-    instant_req, chat, continue_chat, delete_chat, show_models,
-    change_models, change_host, system_prompt, show_usage,
-    show_options, set_option, reset_options, think_handler,
-    show_tools, enable_tool, disable_tool, set_tool_confirmation,
-    toggle_tools_handler, max_iterations, web_config, render_banner, show_env,
-    config_handler,
+from cremy.core.config_views import config_handler, show_env
+from cremy.core.models_service import (
+    change_host,
+    change_models,
+    max_iterations,
+    reset_options,
+    set_option,
+    show_models,
+    show_options,
+    show_usage,
+    system_prompt,
+    think_handler,
 )
+from cremy.core.session_service import chat, continue_chat, delete_chat, instant_req
+from cremy.core.tools_service import (
+    disable_tool,
+    enable_tool,
+    set_tool_confirmation,
+    show_tools,
+    toggle_tools_handler,
+    web_config,
+)
+from cremy.gui.render import render_banner
 from cremy.core.paths import ensure_app_dirs, migrate_legacy_files
 
 _bootstrapped = False
