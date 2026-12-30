@@ -84,3 +84,50 @@ def stream_ollama_chat(
     """Abre la conexión HTTP con Ollama y produce eventos tipados de la respuesta."""
     with urllib.request.urlopen(req, timeout=timeout) as response:
         yield from iter_ollama_events(response, stream=stream)
+
+
+def fetch_ollama_models(url_base: str, timeout: float = 5.0) -> List[Dict[str, Any]]:
+    """Consulta GET /api/tags en el servidor Ollama y devuelve la lista de modelos."""
+    url = f"{url_base.rstrip('/')}/api/tags"
+    req = urllib.request.Request(
+        url,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        response_body = response.read().decode("utf-8")
+        data = json.loads(response_body)
+        models = data.get("models", [])
+        return models if isinstance(models, list) else []
+
+
+def chat_completion_sync(
+    url_base: str,
+    model: str,
+    messages: List[Dict[str, Any]],
+    *,
+    options: Optional[Dict[str, Any]] = None,
+    think: bool = False,
+    timeout: float = 60.0,
+) -> str:
+    """Ejecuta una llamada síncrona a /api/chat sin streaming ni herramientas y retorna el contenido."""
+    url = f"{url_base.rstrip('/')}/api/chat"
+    payload: Dict[str, Any] = {
+        "model": str(model),
+        "messages": messages,
+        "think": bool(think),
+        "stream": False,
+    }
+    if options:
+        payload["options"] = options
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        body = response.read().decode("utf-8")
+        data = json.loads(body)
+        content = (data.get("message") or {}).get("content", "")
+        return str(content or "").strip()
+

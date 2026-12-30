@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional
-import urllib.request
 
 from cremy.core.config_schema import DEFAULT_MEMORY_CONFIG
+from cremy.core.ollama_client import chat_completion_sync
 
 DEFAULT_CONTEXT_LIMIT = 8192
 
@@ -366,27 +366,17 @@ class ContextManager:
         timeout: int = 60,
     ) -> str:
         """Llama a Ollama /api/chat sin streaming ni herramientas para generar el resumen."""
-        url = f"{url_base.rstrip('/')}/api/chat"
-        payload = {
-            "model": str(model),
-            "messages": [
+        return chat_completion_sync(
+            url_base=url_base,
+            model=str(model),
+            messages=[
                 {"role": "system", "content": COMPACTION_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            "think": False,
-            "stream": False,
-            "options": {"temperature": 0.2},
-        }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            options={"temperature": 0.2},
+            think=False,
+            timeout=float(timeout),
         )
-        with urllib.request.urlopen(req, timeout=timeout) as response:
-            body = response.read().decode("utf-8")
-            data = json.loads(body)
-            content = (data.get("message") or {}).get("content", "")
-            return str(content or "").strip()
 
     def compact(
         self,
