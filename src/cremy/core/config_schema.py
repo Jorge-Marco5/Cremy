@@ -1,7 +1,8 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCHEMA_VERSION = 1
 DEFAULT_SYSTEM_PROMPT = "Eres un asistente útil."
@@ -524,3 +525,425 @@ def merge_settings_layer(
             sources[key] = scope
 
     return merged
+
+
+# ------------------------------------------------------------------
+# Catálogo de categorías, campos, validación y utilidades dot-path
+# ------------------------------------------------------------------
+
+CONFIG_CATEGORIES: Dict[str, Dict[str, str]] = {
+    "general": {
+        "title": "General y Modelo",
+        "description": "Servidor Ollama, modelo por defecto, streaming, razonamiento e iteraciones.",
+    },
+    "options": {
+        "title": "Opciones de Inferencia (Ollama)",
+        "description": "Parámetros de muestreo y contexto (temperature, num_ctx, top_p, etc.).",
+    },
+    "tools": {
+        "title": "Herramientas (Tools)",
+        "description": "Activación global, confirmación y permisos por herramienta.",
+    },
+    "environment": {
+        "title": "Entorno y Sandbox",
+        "description": "Límites de archivos, patrones bloqueados en project y reglas de sandbox.",
+    },
+    "memory": {
+        "title": "Memoria y Compactación",
+        "description": "Compactación automática de contexto, turnos retenidos y modelo de resumen.",
+    },
+}
+
+
+@dataclass(frozen=True)
+class SettingField:
+    """Metadatos declarativos para una clave editable de settings.json."""
+    key: str
+    category: str
+    value_type: str  # "str" | "int" | "float" | "bool" | "list[str]" | "nullable_str" | "choice" | "any"
+    description: str
+    choices: Optional[Tuple[str, ...]] = None
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    security_sensitive: bool = False
+
+
+SETTING_FIELDS: Tuple[SettingField, ...] = (
+    # General
+    SettingField("app_name", "general", "str", "Nombre de la aplicación / servicio en keyring", security_sensitive=True),
+    SettingField("url", "general", "str", "URL del servidor Ollama (ej. http://localhost:11434)", security_sensitive=True),
+    SettingField("model", "general", "str", "Modelo Ollama por defecto"),
+    SettingField("think", "general", "bool", "Activar modo razonamiento (thinking)"),
+    SettingField("stream", "general", "bool", "Habilitar respuestas en streaming"),
+    SettingField("max_iterations", "general", "int", "Máximo de iteraciones de herramientas por turno", min_value=1),
+    # Tools (globales; por herramienta son dinámicas tools.tools.<name>.*)
+    SettingField("tools.enabled", "tools", "bool", "Habilitar el uso de herramientas globalmente", security_sensitive=True),
+    SettingField("tools.require_confirmation", "tools", "bool", "Requerir confirmación global para herramientas", security_sensitive=True),
+    # Environment & Sandbox
+    SettingField(
+        "environment.workspace_auto_cleanup_on_delete",
+        "environment",
+        "bool",
+        "Eliminar automáticamente el workspace al borrar una conversación",
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.max_file_size_bytes",
+        "environment",
+        "int",
+        "Tamaño máximo permitido al leer/escribir archivos (en bytes)",
+        min_value=1,
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.blocked_project_patterns",
+        "environment",
+        "list[str]",
+        "Patrones glob protegidos en el entorno project (ej. .git, .env)",
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.sandbox.mode",
+        "environment",
+        "choice",
+        "Modo de aislamiento del sandbox de terminal",
+        choices=("auto", "bwrap", "restricted"),
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.sandbox.allow_network",
+        "environment",
+        "bool",
+        "Permitir acceso a red dentro del sandbox",
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.sandbox.default_timeout",
+        "environment",
+        "int",
+        "Timeout por defecto para comandos en sandbox (segundos)",
+        min_value=1,
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.sandbox.max_timeout",
+        "environment",
+        "int",
+        "Timeout máximo permitido para comandos en sandbox (segundos)",
+        min_value=1,
+        security_sensitive=True,
+    ),
+    SettingField(
+        "environment.sandbox.require_bwrap",
+        "environment",
+        "bool",
+        "Exigir bubblewrap (bwrap) y rechazar fallback restringido",
+        security_sensitive=True,
+    ),
+    # Memory
+    SettingField("memory.enabled", "memory", "bool", "Habilitar gestión y compactación automática de memoria"),
+    SettingField(
+        "memory.compact_threshold",
+        "memory",
+        "float",
+        "Umbral de uso de contexto para compactar (0.10 - 0.95)",
+        min_value=0.1,
+        max_value=0.95,
+    ),
+    SettingField(
+        "memory.keep_recent_turns",
+        "memory",
+        "int",
+        "Cantidad de turnos recientes a conservar sin resumir",
+        min_value=1,
+    ),
+    SettingField(
+        "memory.max_tool_output_chars",
+        "memory",
+        "int",
+        "Máximo de caracteres conservados en salidas antiguas de herramientas",
+        min_value=200,
+    ),
+    SettingField(
+        "memory.prune_old_tool_outputs",
+        "memory",
+        "bool",
+        "Recortar salidas antiguas de herramientas para ahorrar tokens",
+    ),
+    SettingField(
+        "memory.summary_model",
+        "memory",
+        "nullable_str",
+        "Modelo dedicado para resumir memoria (null = usar modelo activo)",
+    ),
+)
+
+_SETTING_FIELDS_BY_KEY: Dict[str, SettingField] = {f.key: f for f in SETTING_FIELDS}
+
+COMMON_OLLAMA_OPTIONS: Tuple[Tuple[str, str, str], ...] = (
+    ("temperature", "float", "Creatividad / aleatoriedad (ej. 0.2 factual, 0.7 balanceado, 1.2 creativo)"),
+    ("num_ctx", "int", "Tamaño de ventana de contexto en tokens (ej. 4096, 8192, 32768)"),
+    ("top_p", "float", "Muestreo por núcleo top_p (ej. 0.9)"),
+    ("top_k", "int", "Limita a los K tokens más probables (ej. 40)"),
+    ("num_predict", "int", "Máximo de tokens a generar (-1 para ilimitado)"),
+    ("repeat_penalty", "float", "Penalización por repetición (ej. 1.1)"),
+    ("seed", "int", "Semilla para reproducibilidad de respuestas"),
+)
+
+
+def get_fields_by_category(category: str) -> List[SettingField]:
+    """Retorna la lista ordenada de campos declarados para una categoría."""
+    clean = (category or "").strip().lower()
+    return [f for f in SETTING_FIELDS if f.category == clean]
+
+
+def get_setting_field(dot_key: str) -> Optional[SettingField]:
+    """Retorna el SettingField para una clave estática o dinámica válida."""
+    key = (dot_key or "").strip()
+    if not key:
+        return None
+
+    if key in _SETTING_FIELDS_BY_KEY:
+        return _SETTING_FIELDS_BY_KEY[key]
+
+    if key.startswith("options."):
+        opt_name = key[len("options."):].strip()
+        if opt_name and "." not in opt_name:
+            for common_k, common_t, common_desc in COMMON_OLLAMA_OPTIONS:
+                if opt_name == common_k:
+                    return SettingField(key, "options", common_t, common_desc)
+            return SettingField(key, "options", "any", f"Opción de inferencia Ollama '{opt_name}'")
+
+    if key.startswith("tools.tools."):
+        parts = key.split(".")
+        if len(parts) == 4 and parts[2].strip() and parts[3] in ("enabled", "require_confirmation"):
+            tool_name = parts[2].strip()
+            prop = parts[3]
+            desc = (
+                f"Habilitar herramienta '{tool_name}'"
+                if prop == "enabled"
+                else f"Requerir confirmación para herramienta '{tool_name}'"
+            )
+            return SettingField(key, "tools", "bool", desc, security_sensitive=True)
+
+    return None
+
+
+def is_valid_setting_key(dot_key: str) -> bool:
+    """Indica si una clave dot-path corresponde a una configuración editable válida."""
+    return get_setting_field(dot_key) is not None
+
+
+def is_security_sensitive_key(dot_key: str) -> bool:
+    """Indica si una clave puede verse restringida en proyectos no confiables."""
+    field_meta = get_setting_field(dot_key)
+    return bool(field_meta and field_meta.security_sensitive)
+
+
+def _coerce_bool(raw_value: Any, dot_key: str) -> bool:
+    if isinstance(raw_value, bool):
+        return raw_value
+    if isinstance(raw_value, str):
+        low = raw_value.strip().lower()
+        if low in ("true", "1", "yes", "si", "sí", "on"):
+            return True
+        if low in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"El valor para '{dot_key}' debe ser booleano (true/false). Recibido: {raw_value!r}.")
+
+
+def _coerce_int(raw_value: Any, dot_key: str) -> int:
+    if isinstance(raw_value, bool):
+        raise ValueError(f"El valor para '{dot_key}' debe ser un número entero. Recibido: {raw_value!r}.")
+    try:
+        if isinstance(raw_value, str):
+            raw_value = raw_value.strip()
+        return int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"El valor para '{dot_key}' debe ser un número entero. Recibido: {raw_value!r}.") from exc
+
+
+def _coerce_float(raw_value: Any, dot_key: str) -> float:
+    if isinstance(raw_value, bool):
+        raise ValueError(f"El valor para '{dot_key}' debe ser un número decimal. Recibido: {raw_value!r}.")
+    try:
+        if isinstance(raw_value, str):
+            raw_value = raw_value.strip()
+        return float(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"El valor para '{dot_key}' debe ser un número decimal. Recibido: {raw_value!r}.") from exc
+
+
+def _coerce_str_list(raw_value: Any, dot_key: str) -> List[str]:
+    if isinstance(raw_value, list):
+        return [str(item).strip() for item in raw_value if str(item).strip()]
+    if isinstance(raw_value, str):
+        cleaned = raw_value.strip()
+        if not cleaned:
+            return []
+        if cleaned.startswith("["):
+            try:
+                parsed = json.loads(cleaned)
+                if isinstance(parsed, list):
+                    return [str(item).strip() for item in parsed if str(item).strip()]
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Lista JSON inválida para '{dot_key}': {exc}") from exc
+        return [part.strip() for part in cleaned.split(",") if part.strip()]
+    raise ValueError(
+        f"El valor para '{dot_key}' debe ser una lista de strings (JSON o separados por coma)."
+    )
+
+
+def _coerce_any(raw_value: Any) -> Any:
+    if not isinstance(raw_value, str):
+        return raw_value
+    text = raw_value.strip()
+    low = text.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low in ("null", "none"):
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    if text.startswith(("[", "{")):
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+    return text
+
+
+def validate_and_coerce_setting(dot_key: str, raw_value: Any) -> Any:
+    """Valida una clave dot-path y convierte `raw_value` al tipo y rango esperados."""
+    key = (dot_key or "").strip()
+    field_meta = get_setting_field(key)
+    if field_meta is None:
+        raise ValueError(
+            f"Clave de configuración desconocida o no editable: '{dot_key}'. "
+            "Usa claves como 'model', 'options.temperature', 'tools.enabled', "
+            "'environment.sandbox.mode' o 'memory.compact_threshold'."
+        )
+
+    vtype = field_meta.value_type
+
+    if vtype == "bool":
+        return _coerce_bool(raw_value, key)
+
+    if vtype == "int":
+        val = _coerce_int(raw_value, key)
+        if field_meta.min_value is not None and val < field_meta.min_value:
+            raise ValueError(f"El valor de '{key}' debe ser >= {int(field_meta.min_value)} (recibido: {val}).")
+        if field_meta.max_value is not None and val > field_meta.max_value:
+            raise ValueError(f"El valor de '{key}' debe ser <= {int(field_meta.max_value)} (recibido: {val}).")
+        return val
+
+    if vtype == "float":
+        val = _coerce_float(raw_value, key)
+        if field_meta.min_value is not None and val < field_meta.min_value:
+            raise ValueError(f"El valor de '{key}' debe ser >= {field_meta.min_value} (recibido: {val}).")
+        if field_meta.max_value is not None and val > field_meta.max_value:
+            raise ValueError(f"El valor de '{key}' debe ser <= {field_meta.max_value} (recibido: {val}).")
+        return val
+
+    if vtype == "str":
+        text = str(raw_value).strip() if raw_value is not None else ""
+        if not text:
+            raise ValueError(f"El valor para '{key}' no puede estar vacío.")
+        return text
+
+    if vtype == "nullable_str":
+        if raw_value is None:
+            return None
+        text = str(raw_value).strip()
+        if not text or text.lower() in ("null", "none", "auto", "default"):
+            return None
+        return text
+
+    if vtype == "choice":
+        text = str(raw_value).strip() if raw_value is not None else ""
+        choices = field_meta.choices or ()
+        if text not in choices:
+            allowed = ", ".join(choices)
+            raise ValueError(f"Valor inválido '{text}' para '{key}'. Opciones permitidas: {allowed}.")
+        return text
+
+    if vtype == "list[str]":
+        return _coerce_str_list(raw_value, key)
+
+    return _coerce_any(raw_value)
+
+
+def get_nested_value(data: Dict[str, Any], dot_key: str, default: Any = None) -> Any:
+    """Obtiene un valor anidado de un diccionario usando notación 'a.b.c'."""
+    if not isinstance(data, dict) or not dot_key:
+        return default
+    current: Any = data
+    for part in dot_key.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return default
+        current = current[part]
+    return current
+
+
+def set_nested_value(data: Dict[str, Any], dot_key: str, value: Any) -> Dict[str, Any]:
+    """Retorna una copia del diccionario con la ruta 'a.b.c' establecida a `value`."""
+    result = deepcopy(data) if isinstance(data, dict) else {}
+    parts = [p for p in dot_key.split(".") if p]
+    if not parts:
+        return result
+    current = result
+    for part in parts[:-1]:
+        nxt = current.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            current[part] = nxt
+        current = nxt
+    current[parts[-1]] = deepcopy(value)
+    return result
+
+
+def unset_nested_value(data: Dict[str, Any], dot_key: str) -> Tuple[Dict[str, Any], bool]:
+    """Elimina la ruta 'a.b.c' y limpia diccionarios intermedios vacíos. Retorna (copia, eliminado)."""
+    result = deepcopy(data) if isinstance(data, dict) else {}
+    parts = [p for p in dot_key.split(".") if p]
+    if not parts:
+        return result, False
+
+    stack: List[Tuple[Dict[str, Any], str]] = []
+    current: Any = result
+    for part in parts[:-1]:
+        if not isinstance(current, dict) or part not in current:
+            return result, False
+        stack.append((current, part))
+        current = current[part]
+
+    if not isinstance(current, dict) or parts[-1] not in current:
+        return result, False
+
+    del current[parts[-1]]
+
+    # Limpiar diccionarios intermedios que hayan quedado vacíos
+    for parent, key in reversed(stack):
+        if isinstance(parent.get(key), dict) and not parent[key]:
+            del parent[key]
+        else:
+            break
+
+    return result, True
+
+
+def get_default_value_for_key(dot_key: str) -> Tuple[bool, Any]:
+    """Retorna (existe_default, valor) para una clave dentro de DEFAULT_SETTINGS."""
+    sentinel = object()
+    val = get_nested_value(DEFAULT_SETTINGS, dot_key, sentinel)
+    if val is sentinel:
+        return False, None
+    return True, deepcopy(val)
