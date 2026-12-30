@@ -15,7 +15,7 @@ class TestDatabaseTools(unittest.TestCase):
             self.service = DataService()
 
     def tearDown(self):
-        self.service.conn.close()
+        self.service.close()
         self.temp_dir.cleanup()
 
     def test_insert_and_retrieve_tool_calls(self):
@@ -107,6 +107,16 @@ class TestDatabaseTools(unittest.TestCase):
         summary_after_clear, until_after_clear = self.service.get_conversation_memory(uuid)
         self.assertIsNone(summary_after_clear)
         self.assertEqual(until_after_clear, 0)
+
+    def test_messages_index_exists_and_close_is_idempotent(self):
+        cursor = self.service.conn.cursor()
+        cursor.execute("PRAGMA index_list('messages');")
+        index_names = [row[1] for row in cursor.fetchall()]
+        self.assertIn("idx_messages_conv_id", index_names)
+
+        self.service.close()
+        self.assertIsNone(self.service.conn)
+        self.service.close()  # Idempotente
 
 
 if __name__ == "__main__":

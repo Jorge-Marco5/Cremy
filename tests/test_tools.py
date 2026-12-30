@@ -2,7 +2,7 @@ import unittest
 import tempfile
 import os
 from cremy.tools.registry import ToolRegistry
-from cremy.tools.definitions import DateTimeTool, CalculatorTool, ReadFileTool, BashTool
+from cremy.tools.definitions import DateTimeTool, ReadFileTool, BashTool
 
 
 class TestTools(unittest.TestCase):
@@ -14,7 +14,7 @@ class TestTools(unittest.TestCase):
         tools = self.registry.list_tools()
         names = [t.name for t in tools]
         self.assertIn("get_current_datetime", names)
-        self.assertIn("calculator", names)
+        self.assertNotIn("calculator", names)
         self.assertIn("read_file", names)
         self.assertIn("execute_bash", names)
 
@@ -23,23 +23,6 @@ class TestTools(unittest.TestCase):
         result = tool.run()
         self.assertTrue(result["success"])
         self.assertIn("datetime", result["result"])
-
-    def test_calculator_tool_valid(self):
-        tool = CalculatorTool()
-        result = tool.run(expression="10 + 5 * 2")
-        self.assertTrue(result["success"])
-        self.assertEqual(result["result"]["result"], 20)
-
-    def test_calculator_tool_power(self):
-        tool = CalculatorTool()
-        result = tool.run(expression="2 ^ 3")
-        self.assertTrue(result["success"])
-        self.assertEqual(result["result"]["result"], 8)
-
-    def test_calculator_tool_invalid(self):
-        tool = CalculatorTool()
-        result = tool.run(expression="__import__('os').system('ls')")
-        self.assertFalse(result["success"])
 
     def test_read_file_tool(self):
         tool = ReadFileTool()
@@ -69,7 +52,7 @@ class TestTools(unittest.TestCase):
             "enabled": True,
             "tools": {
                 "get_current_datetime": {"enabled": True},
-                "calculator": {"enabled": False},
+                "list_files": {"enabled": False},
                 "read_file": {"enabled": True},
                 "execute_bash": {"enabled": False}
             }
@@ -78,7 +61,7 @@ class TestTools(unittest.TestCase):
         tool_names = [s["function"]["name"] for s in schemas]
         self.assertIn("get_current_datetime", tool_names)
         self.assertIn("read_file", tool_names)
-        self.assertNotIn("calculator", tool_names)
+        self.assertNotIn("list_files", tool_names)
         self.assertNotIn("execute_bash", tool_names)
 
     def test_registry_global_disable(self):
@@ -100,15 +83,15 @@ class TestTools(unittest.TestCase):
         from cremy.utils.helpers import get_tools_config, update_tool_setting, toggle_tools_global
         cfg = get_tools_config()
         self.assertIn("tools", cfg)
-        self.assertIn("calculator", cfg["tools"])
+        self.assertIn("get_current_datetime", cfg["tools"])
 
-        update_tool_setting("calculator", enabled=False, require_confirmation=True)
+        update_tool_setting("get_current_datetime", enabled=False, require_confirmation=True)
         updated_cfg = get_tools_config()
-        self.assertFalse(updated_cfg["tools"]["calculator"]["enabled"])
-        self.assertTrue(updated_cfg["tools"]["calculator"]["require_confirmation"])
+        self.assertFalse(updated_cfg["tools"]["get_current_datetime"]["enabled"])
+        self.assertTrue(updated_cfg["tools"]["get_current_datetime"]["require_confirmation"])
 
         # Restaurar
-        update_tool_setting("calculator", enabled=True, require_confirmation=False)
+        update_tool_setting("get_current_datetime", enabled=True, require_confirmation=False)
 
         # Toggle global
         curr = get_tools_config().get("enabled", True)
@@ -121,22 +104,22 @@ class TestTools(unittest.TestCase):
         cfg = {
             "enabled": True,
             "tools": {
-                "calculator": {"enabled": True},
+                "get_current_datetime": {"enabled": True},
                 "read_file": {"enabled": False}
             }
         }
-        self.assertTrue(self.registry.is_tool_enabled("calculator", cfg))
+        self.assertTrue(self.registry.is_tool_enabled("get_current_datetime", cfg))
         self.assertFalse(self.registry.is_tool_enabled("read_file", cfg))
         self.assertFalse(self.registry.is_tool_enabled("herramienta_fantasma", cfg))
 
         # Cuando está deshabilitado globalmente
-        cfg_disabled = {"enabled": False, "tools": {"calculator": {"enabled": True}}}
-        self.assertFalse(self.registry.is_tool_enabled("calculator", cfg_disabled))
+        cfg_disabled = {"enabled": False, "tools": {"get_current_datetime": {"enabled": True}}}
+        self.assertFalse(self.registry.is_tool_enabled("get_current_datetime", cfg_disabled))
 
     def test_execute_tool_runtime_validations(self):
         # 1. Global deshabilitado
         cfg_global_off = {"enabled": False}
-        res = self.registry.execute_tool("calculator", {"expression": "2+2"}, tools_config=cfg_global_off)
+        res = self.registry.execute_tool("get_current_datetime", {}, tools_config=cfg_global_off)
         self.assertFalse(res["success"])
         self.assertIn("deshabilitado", res["error"])
 
@@ -149,34 +132,34 @@ class TestTools(unittest.TestCase):
         # 3. Herramienta deshabilitada individualmente
         cfg_tool_off = {
             "enabled": True,
-            "tools": {"calculator": {"enabled": False}}
+            "tools": {"get_current_datetime": {"enabled": False}}
         }
-        res = self.registry.execute_tool("calculator", {"expression": "2+2"}, tools_config=cfg_tool_off)
+        res = self.registry.execute_tool("get_current_datetime", {}, tools_config=cfg_tool_off)
         self.assertFalse(res["success"])
         self.assertIn("deshabilitada en la configuración", res["error"])
 
         # 4. Requiere confirmación y no fue confirmada
         cfg_confirm = {
             "enabled": True,
-            "tools": {"calculator": {"enabled": True, "require_confirmation": True}}
+            "tools": {"get_current_datetime": {"enabled": True, "require_confirmation": True}}
         }
-        res = self.registry.execute_tool("calculator", {"expression": "2+2"}, tools_config=cfg_confirm, confirmed=False)
+        res = self.registry.execute_tool("get_current_datetime", {}, tools_config=cfg_confirm, confirmed=False)
         self.assertFalse(res["success"])
         self.assertIn("no fue autorizada", res["error"])
 
         # 5. Requiere confirmación y sí fue autorizada
-        res = self.registry.execute_tool("calculator", {"expression": "2+2"}, tools_config=cfg_confirm, confirmed=True)
+        res = self.registry.execute_tool("get_current_datetime", {}, tools_config=cfg_confirm, confirmed=True)
         self.assertTrue(res["success"])
-        self.assertEqual(res["result"]["result"], 4)
+        self.assertIn("datetime", res["result"])
 
         # 6. No requiere confirmación
         cfg_no_confirm = {
             "enabled": True,
-            "tools": {"calculator": {"enabled": True, "require_confirmation": False}}
+            "tools": {"get_current_datetime": {"enabled": True, "require_confirmation": False}}
         }
-        res = self.registry.execute_tool("calculator", {"expression": "5 * 4"}, tools_config=cfg_no_confirm, confirmed=False)
+        res = self.registry.execute_tool("get_current_datetime", {}, tools_config=cfg_no_confirm, confirmed=False)
         self.assertTrue(res["success"])
-        self.assertEqual(res["result"]["result"], 20)
+        self.assertIn("datetime", res["result"])
 
     def test_read_only_tools_filtering(self):
         schemas = self.registry.get_active_tools_schemas({"enabled": True}, read_only_only=True)
@@ -184,7 +167,7 @@ class TestTools(unittest.TestCase):
 
         self.assertIn("read_file", names)
         self.assertIn("list_files", names)
-        self.assertIn("calculator", names)
+        self.assertIn("get_current_datetime", names)
         self.assertNotIn("write_file", names)
         self.assertNotIn("edit_file", names)
         self.assertNotIn("delete_file", names)

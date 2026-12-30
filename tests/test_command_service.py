@@ -3,7 +3,7 @@ from unittest.mock import patch, MagicMock
 import argparse
 from cremy.core.command_service import CommandService, command_service
 from cremy.core.core_service import instant_req, handle_interactive_chat_turn
-from cremy.tools.definitions import CalculatorTool, DateTimeTool, ReadFileTool, BashTool
+from cremy.tools.definitions import DateTimeTool, ReadFileTool, BashTool
 
 
 class TestCommandService(unittest.TestCase):
@@ -12,7 +12,7 @@ class TestCommandService(unittest.TestCase):
         self.cmd_svc = CommandService()
 
     def test_is_command(self):
-        self.assertTrue(self.cmd_svc.is_command("/calc 10 + 5"))
+        self.assertTrue(self.cmd_svc.is_command("/datetime"))
         self.assertTrue(self.cmd_svc.is_command("/help"))
         self.assertTrue(self.cmd_svc.is_command("/exit"))
         self.assertTrue(self.cmd_svc.is_command("exit"))
@@ -29,9 +29,9 @@ class TestCommandService(unittest.TestCase):
         self.assertIsNone(prompt)
 
         # 2. Command with args
-        cmd, args, prompt = self.cmd_svc.parse_command_input("/calc 25 * 4")
-        self.assertEqual(cmd, "calc")
-        self.assertEqual(args, "25 * 4")
+        cmd, args, prompt = self.cmd_svc.parse_command_input("/bash echo hola")
+        self.assertEqual(cmd, "bash")
+        self.assertEqual(args, "echo hola")
         self.assertIsNone(prompt)
 
         # 3. Command with args and extra prompt via delimiter '--'
@@ -48,15 +48,11 @@ class TestCommandService(unittest.TestCase):
 
     def test_find_tool_by_command(self):
         # Buscar por nombre exacto
-        calc_tool = self.cmd_svc.find_tool_by_command("calculator")
-        self.assertIsNotNone(calc_tool)
-        self.assertEqual(calc_tool.name, "calculator")
+        dt_tool = self.cmd_svc.find_tool_by_command("get_current_datetime")
+        self.assertIsNotNone(dt_tool)
+        self.assertEqual(dt_tool.name, "get_current_datetime")
 
         # Buscar por alias
-        calc_alias = self.cmd_svc.find_tool_by_command("calc")
-        self.assertIsNotNone(calc_alias)
-        self.assertEqual(calc_alias.name, "calculator")
-
         bash_alias = self.cmd_svc.find_tool_by_command("bash")
         self.assertIsNotNone(bash_alias)
         self.assertEqual(bash_alias.name, "execute_bash")
@@ -69,14 +65,15 @@ class TestCommandService(unittest.TestCase):
         self.assertIsNotNone(date_alias)
         self.assertEqual(date_alias.name, "get_current_datetime")
 
-        # Inexistente
+        # Inexistente (incluye calculator ya eliminada)
+        self.assertIsNone(self.cmd_svc.find_tool_by_command("calculator"))
         unknown = self.cmd_svc.find_tool_by_command("no_existe_tool")
         self.assertIsNone(unknown)
 
     def test_parse_tool_arguments_primary_arg(self):
-        tool = CalculatorTool()
-        args = self.cmd_svc.parse_tool_arguments(tool, "10 * (5 + 2)")
-        self.assertEqual(args, {"expression": "10 * (5 + 2)"})
+        tool = BashTool()
+        args = self.cmd_svc.parse_tool_arguments(tool, "echo 'hola mundo'")
+        self.assertEqual(args, {"command": "echo 'hola mundo'"})
 
     def test_parse_tool_arguments_key_value(self):
         tool = ReadFileTool()
@@ -89,25 +86,25 @@ class TestCommandService(unittest.TestCase):
         self.assertEqual(args, {"file_path": "main.py", "max_lines": 40})
 
     def test_build_enriched_prompt_success(self):
-        tool = CalculatorTool()
-        args_dict = {"expression": "25 * 4"}
-        exec_res = {"success": True, "result": {"result": 100}}
-        user_prompt = "¿Cuánto es en dólares si 1 USD = 20?"
+        tool = DateTimeTool()
+        args_dict = {}
+        exec_res = {"success": True, "result": {"datetime": "2026-12-30 16:00:00"}}
+        user_prompt = "¿Qué día de la semana corresponde?"
 
         prompt = self.cmd_svc.build_enriched_prompt(tool, args_dict, exec_res, user_prompt)
-        self.assertIn("[Herramienta ejecutada manualmente: calculator]", prompt)
-        self.assertIn('"result": 100', prompt)
+        self.assertIn("[Herramienta ejecutada manualmente: get_current_datetime]", prompt)
+        self.assertIn("2026-12-30 16:00:00", prompt)
         self.assertIn("Instrucción del usuario:", prompt)
         self.assertIn(user_prompt, prompt)
 
     def test_build_enriched_prompt_error(self):
-        tool = CalculatorTool()
-        args_dict = {"expression": "1 / 0"}
-        exec_res = {"success": False, "error": "division by zero"}
+        tool = ReadFileTool()
+        args_dict = {"file_path": "inexistente.txt"}
+        exec_res = {"success": False, "error": "archivo no encontrado"}
 
         prompt = self.cmd_svc.build_enriched_prompt(tool, args_dict, exec_res, user_prompt=None)
-        self.assertIn("[Error al ejecutar herramienta manual: calculator]", prompt)
-        self.assertIn("division by zero", prompt)
+        self.assertIn("[Error al ejecutar herramienta manual: read_file]", prompt)
+        self.assertIn("archivo no encontrado", prompt)
         self.assertIn("Informa al usuario sobre el inconveniente", prompt)
 
     @patch("cremy.core.command_service.get_tools_config")
@@ -116,16 +113,16 @@ class TestCommandService(unittest.TestCase):
     def test_execute_manual_tool_success(self, mock_render, mock_exec, mock_get_cfg):
         mock_get_cfg.return_value = {
             "enabled": True,
-            "tools": {"calculator": {"enabled": True, "require_confirmation": False}}
+            "tools": {"get_current_datetime": {"enabled": True, "require_confirmation": False}}
         }
-        mock_exec.return_value = {"success": True, "result": {"result": 42}}
+        mock_exec.return_value = {"success": True, "result": {"datetime": "2026-12-30"}}
 
-        tool = CalculatorTool()
-        success, res, cancelled = self.cmd_svc.execute_manual_tool(tool, {"expression": "6 * 7"})
+        tool = DateTimeTool()
+        success, res, cancelled = self.cmd_svc.execute_manual_tool(tool, {})
 
         self.assertTrue(success)
         self.assertFalse(cancelled)
-        self.assertEqual(res["result"]["result"], 42)
+        self.assertEqual(res["result"]["datetime"], "2026-12-30")
         mock_render.assert_called_once()
 
     @patch("cremy.core.command_service.get_tools_config")
@@ -266,15 +263,15 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
     @patch("cremy.core.core_service.send_chat_request")
     def test_instant_req_with_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
-        args = argparse.Namespace(text="/calc 10 + 20")
+        args = argparse.Namespace(text="/datetime")
 
         exit_code = instant_req(args)
 
         self.assertEqual(exit_code, 0)
         mock_send_req.assert_called_once()
         user_input_arg = mock_send_req.call_args[1].get("user_input")
-        self.assertIn("[Herramienta ejecutada manualmente: calculator]", user_input_arg)
-        self.assertIn('"result": 30', user_input_arg)
+        self.assertIn("[Herramienta ejecutada manualmente: get_current_datetime]", user_input_arg)
+        self.assertIn('"datetime"', user_input_arg)
 
     @patch("cremy.core.core_service.send_chat_request")
     def test_instant_req_with_session_command_help(self, mock_send_req):
@@ -298,13 +295,13 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
     def test_handle_interactive_chat_turn_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
-        should_continue, code = handle_interactive_chat_turn("/calc 5 * 5", args)
+        should_continue, code = handle_interactive_chat_turn("/datetime", args)
 
         self.assertTrue(should_continue)
         self.assertEqual(code, 0)
         mock_send_req.assert_called_once()
         user_input_arg = mock_send_req.call_args[1].get("user_input")
-        self.assertIn('"result": 25', user_input_arg)
+        self.assertIn('"datetime"', user_input_arg)
 
     @patch("cremy.core.core_service.send_chat_request")
     def test_handle_interactive_chat_turn_image_command(self, mock_send_req):

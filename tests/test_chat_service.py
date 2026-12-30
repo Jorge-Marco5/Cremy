@@ -50,7 +50,7 @@ class TestChatServiceTools(unittest.TestCase):
         mock_get_tools_cfg.return_value = {
             "enabled": True,
             "tools": {
-                "calculator": {"enabled": True, "require_confirmation": False}
+                "get_current_datetime": {"enabled": True, "require_confirmation": False}
             }
         }
         # Mock configs
@@ -77,16 +77,16 @@ class TestChatServiceTools(unittest.TestCase):
 
         mock_get_config.side_effect = mock_config
 
-        # 1st call to render_response returns tool_call for calculator
+        # 1st call to render_response returns tool_call for get_current_datetime
         # 2nd call returns final text response
         mock_render_response.side_effect = [
-            ("", 0, [{"function": {"name": "calculator", "arguments": {"expression": "10 * 5"}}}]),
-            ("El resultado de 10 * 5 es 50.", 0, [])
+            ("", 0, [{"function": {"name": "get_current_datetime", "arguments": {}}}]),
+            ("La fecha actual fue consultada.", 0, [])
         ]
 
         args = argparse.Namespace(
             model="qwen2.5:1.5b",
-            text="Calcula 10 * 5",
+            text="¿Qué fecha es hoy?",
             uuid=None
         )
 
@@ -94,19 +94,22 @@ class TestChatServiceTools(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertEqual(mock_render_response.call_count, 2)
 
+        import cremy.core.chat_service as chat_service_mod
+        self.assertEqual(chat_service_mod.global_model, "qwen2.5:1.5b")
+
         # Verificar contexto acumulado:
-        # 1. user: Calcula 10 * 5
+        # 1. user: ¿Qué fecha es hoy?
         # 2. assistant (con tool_calls)
-        # 3. tool (resultado de la calculadora)
+        # 3. tool (resultado de get_current_datetime)
         # 4. assistant (respuesta final)
         self.assertEqual(len(context), 4)
         self.assertEqual(context[0]["role"], "user")
         self.assertEqual(context[1]["role"], "assistant")
         self.assertIn("tool_calls", context[1])
         self.assertEqual(context[2]["role"], "tool")
-        self.assertIn('"result": 50', context[2]["content"])
+        self.assertIn('"datetime"', context[2]["content"])
         self.assertEqual(context[3]["role"], "assistant")
-        self.assertIn("50", context[3]["content"])
+        self.assertIn("fecha actual", context[3]["content"])
 
     @patch("cremy.utils.helpers.get_tools_config")
     @patch("cremy.core.chat_service.render_response")
@@ -116,10 +119,10 @@ class TestChatServiceTools(unittest.TestCase):
         mock_get_tools_cfg.return_value = {
             "enabled": True,
             "tools": {
-                "calculator": {"enabled": False, "require_confirmation": False}
+                "get_current_datetime": {"enabled": False, "require_confirmation": False}
             }
         }
-        # Herramienta 'calculator' deshabilitada en la configuración
+        # Herramienta 'get_current_datetime' deshabilitada en la configuración
         def mock_config(key):
             if key == "url":
                 return "http://localhost:11434"
@@ -139,11 +142,11 @@ class TestChatServiceTools(unittest.TestCase):
 
         mock_get_config.side_effect = mock_config
 
-        # 1st call devuelve tool call de 'calculator' (a pesar de estar deshabilitada)
+        # 1st call devuelve tool call de 'get_current_datetime' (a pesar de estar deshabilitada)
         # 2nd call devuelve respuesta final
         mock_render_response.side_effect = [
-            ("", 0, [{"function": {"name": "calculator", "arguments": {"expression": "2+2"}}}]),
-            ("No puedo calcularlo porque la herramienta está deshabilitada.", 0, [])
+            ("", 0, [{"function": {"name": "get_current_datetime", "arguments": {}}}]),
+            ("No puedo consultar la fecha porque la herramienta está deshabilitada.", 0, [])
         ]
 
         args = argparse.Namespace(model="qwen2.5:1.5b", text="calcula", uuid=None)

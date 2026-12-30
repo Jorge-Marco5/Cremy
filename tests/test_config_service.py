@@ -353,6 +353,28 @@ class TestConfigService(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.svc.set_setting("tools.enabled", "quizas", scope="global")
 
+    def test_resolve_cache_hits_and_invalidates_on_write(self):
+        self.svc.write_scope_settings({"model": "cached-model-a"}, scope="global")
+
+        first = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+        self.assertEqual(first.settings["model"], "cached-model-a")
+
+        # En la segunda llamada sin cambios en disco no debe releer JSON
+        with patch("cremy.core.config_service._read_json_file") as mock_read:
+            second = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+            self.assertEqual(second.settings["model"], "cached-model-a")
+            mock_read.assert_not_called()
+
+        # Mutar el dict devuelto no debe contaminar la caché
+        second.settings["model"] = "mutated-in-memory"
+        third = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+        self.assertEqual(third.settings["model"], "cached-model-a")
+
+        # Escribir un cambio invalida la caché inmediatamente
+        self.svc.set_setting("model", "cached-model-b", scope="global")
+        fourth = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+        self.assertEqual(fourth.settings["model"], "cached-model-b")
+
 
 if __name__ == "__main__":
     unittest.main()
