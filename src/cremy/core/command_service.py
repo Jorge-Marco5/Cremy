@@ -174,7 +174,7 @@ class CommandService:
 
         # Si no hay clave=valor y hay un argumento primario definido
         if tool.primary_arg:
-            # Si el argumento primario es calculator (expresión) o bash (comando), usamos todo args_str
+            # Si el argumento primario es una expresión o comando de shell, usamos todo args_str
             if tool.primary_arg in ["expression", "command"]:
                 args_dict[tool.primary_arg] = args_str.strip()
                 return args_dict
@@ -388,7 +388,7 @@ class CommandService:
 
         if cmd == "project":
             from cremy.core.environment import env_manager
-            from cremy.persistence.db import DataService
+            from cremy.persistence.db import get_data_service
 
             target_path = args_str.strip()
             env = env_manager.get_current()
@@ -405,14 +405,14 @@ class CommandService:
             if target_path.lower() in ("off", "none", "clear", "--clear"):
                 env.unbind_project()
                 if conv_uuid:
-                    DataService().update_project_path(conv_uuid, None)
+                    get_data_service().update_project_path(conv_uuid, None)
                 print(f"\n{C_SUCCESS}Proyecto desvinculado. Solo permanece activo el workspace.{C_RESET}\n")
                 return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
             try:
                 bound = env.bind_project(target_path)
                 if conv_uuid:
-                    DataService().update_project_path(conv_uuid, str(bound))
+                    get_data_service().update_project_path(conv_uuid, str(bound))
                 print(f"\n{C_SUCCESS}Proyecto vinculado exitosamente: {C_INFO}{bound}{C_RESET}\n")
                 return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
             except Exception as err:

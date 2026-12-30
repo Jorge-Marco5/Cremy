@@ -1,7 +1,8 @@
+import atexit
+import json
 import sqlite3
-import os
 from pathlib import Path
-from datetime import datetime
+from typing import Optional
 from uuid import uuid4
 from cremy.core.paths import DB_FILE, LEGACY_BASE_DIR
 
@@ -14,7 +15,17 @@ class DataService:
         db_path = Path(file_path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(db_path))
+        self.conn.execute("PRAGMA foreign_keys = ON;")
         self._create_table()
+
+    def close(self) -> None:
+        """Cierra la conexión SQLite de forma segura."""
+        if getattr(self, "conn", None) is not None:
+            try:
+                self.conn.close()
+            except sqlite3.Error:
+                pass
+            self.conn = None
 
     def _create_table(self):
         """Crea la tabla de historial si no existe."""
@@ -79,6 +90,10 @@ class DataService:
             cursor.execute("ALTER TABLE messages ADD COLUMN tool_name TEXT DEFAULT NULL;")
         except sqlite3.OperationalError:
             pass
+
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages (conversation_uuid, id);"
+        )
 
         self.conn.commit()
 
@@ -219,17 +234,14 @@ class DataService:
         cursor = self.conn.cursor()
         images_val = data.get("images")
         if isinstance(images_val, list):
-            import json
             images_val = json.dumps(images_val)
 
         tool_calls_val = data.get("tool_calls")
         if isinstance(tool_calls_val, (list, dict)):
-            import json
             tool_calls_val = json.dumps(tool_calls_val)
 
         tool_name_val = data.get("tool_name")
         if isinstance(tool_name_val, (list, dict)):
-            import json
             tool_name_val = json.dumps(tool_name_val)
 
         cursor.execute("""
@@ -276,3 +288,32 @@ class DataService:
         except sqlite3.Error as e:
             print(f"Error al eliminar la configuracion: {e}")
             return False
+
+
+_shared_data_service: Optional[DataService] = None
+
+
+def get_data_service() -> DataService:
+    """Retorna la instancia compartida de DataService, creándola bajo demanda."""
+    global _shared_data_service
+    if _shared_data_service is None or getattr(_shared_data_service, "conn", None) is None:
+        _shared_data_service = DataService()
+    return _shared_data_service
+
+
+def close_data_service() -> None:
+    """Cierra la instancia compartida de DataService si fue inicializada."""
+    global _shared_data_service
+    if _shared_data_service is not None:
+        _shared_data_service.close()
+        _shared_data_service = None
+
+
+class LazyDataServiceProxy:
+    """Proxy diferido que delega a get_data_service() sin abrir SQLite al importar."""
+
+    def __getattr__(self, name: str):
+        return getattr(get_data_service(), name)
+
+
+atexit.register(close_data_service)
