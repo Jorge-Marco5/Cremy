@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,8 +38,36 @@ def _read_json_file(file_path: Path) -> Optional[Dict[str, Any]]:
 
 def _write_json_file(file_path: Path, data: Dict[str, Any]) -> None:
     file_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(file_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
+    tmp_path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(file_path.parent),
+            prefix=f".{file_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            json.dump(data, tmp_file, indent=4, ensure_ascii=False)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, file_path)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+def _stat_signature(file_path: Path) -> Tuple[str, Optional[int], Optional[int]]:
+    try:
+        st = file_path.stat()
+        return (str(file_path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (str(file_path), None, None)
 
 
 class ConfigService:
@@ -64,6 +94,14 @@ class ConfigService:
         self._data_dir = Path(data_dir) if data_dir is not None else None
         self._cache_dir = Path(cache_dir) if cache_dir is not None else None
         self._legacy_config_file = Path(legacy_config_file) if legacy_config_file is not None else None
+        self._resolve_cache: Dict[
+            Tuple[Optional[str], Optional[str]],
+            Tuple[Tuple[Tuple[str, Optional[int], Optional[int]], ...], ResolvedConfig],
+        ] = {}
+
+    def invalidate_cache(self) -> None:
+        """Limpia la caché en memoria de resoluciones de configuración."""
+        self._resolve_cache.clear()
 
     @property
     def config_dir(self) -> Path:
@@ -233,6 +271,7 @@ class ConfigService:
             scope, project_dir=project_dir, workspace_dir=workspace_dir
         )
         _write_json_file(target, data)
+        self.invalidate_cache()
         return target
 
     def update_scope_setting(
@@ -434,6 +473,7 @@ class ConfigService:
         target = self._find_existing_global_instructions_file() or self.global_instructions_file
         clean = (text or "").strip()
         target.write_text((clean + "\n") if clean else "", encoding="utf-8")
+        self.invalidate_cache()
         return target
 
     def resolve_instructions(
@@ -525,6 +565,32 @@ class ConfigService:
     # Resolución jerárquica de configuración
     # ------------------------------------------------------------------
 
+    def _collect_resolve_signature(
+        self,
+        project_dir: Optional[Path],
+        workspace_dir: Optional[Path],
+    ) -> Tuple[Tuple[str, Optional[int], Optional[int]], ...]:
+        watch_paths: List[Path] = [
+            self.settings_file,
+            self.legacy_config_file,
+            self.trusted_projects_file,
+        ]
+        for name in paths.GLOBAL_INSTRUCTION_CANDIDATES:
+            watch_paths.append(self.config_dir / name)
+
+        if project_dir is not None:
+            proj_path = Path(project_dir).expanduser().resolve()
+            proj_file, proj_local_file = paths.get_project_settings_files(proj_path)
+            watch_paths.extend([proj_file, proj_local_file])
+            watch_paths.extend(paths.get_project_instruction_files(proj_path))
+
+        if workspace_dir is not None:
+            ws_path = Path(workspace_dir).expanduser().resolve()
+            watch_paths.append(paths.get_workspace_settings_file(ws_path))
+            watch_paths.extend(paths.get_workspace_instruction_files(ws_path))
+
+        return tuple(_stat_signature(p) for p in watch_paths)
+
     def resolve(
         self,
         *,
@@ -535,6 +601,17 @@ class ConfigService:
         """Resuelve la configuración efectiva combinando todas las capas con trazabilidad y seguridad."""
         if not self.settings_file.exists() and self.legacy_config_file.is_file():
             self.migrate_from_legacy_config()
+
+        cache_key = (
+            str(Path(project_dir).expanduser().resolve()) if project_dir is not None else None,
+            str(Path(workspace_dir).expanduser().resolve()) if workspace_dir is not None else None,
+        )
+        signature: Optional[Tuple[Tuple[str, Optional[int], Optional[int]], ...]] = None
+        if not cli_overrides:
+            signature = self._collect_resolve_signature(project_dir, workspace_dir)
+            cached = self._resolve_cache.get(cache_key)
+            if cached is not None and cached[0] == signature:
+                return deepcopy(cached[1])
 
         settings = get_default_settings()
         sources: Dict[str, str] = {
@@ -648,7 +725,7 @@ class ConfigService:
             workspace_dir=workspace_dir,
         )
 
-        return ResolvedConfig(
+        resolved_cfg = ResolvedConfig(
             settings=settings,
             sources=sources,
             instructions=instructions,
@@ -656,6 +733,9 @@ class ConfigService:
             project_trusted=proj_trusted,
             loaded_files=loaded_files,
         )
+        if not cli_overrides and signature is not None:
+            self._resolve_cache[cache_key] = (signature, deepcopy(resolved_cfg))
+        return resolved_cfg
 
     # ------------------------------------------------------------------
     # Caché de modelos y estado dinámico (fuera de settings.json)
@@ -716,6 +796,7 @@ class ConfigService:
             trusted.append(resolved)
             self.ensure_dirs()
             _write_json_file(self.trusted_projects_file, {"trusted": sorted(trusted)})
+            self.invalidate_cache()
         return resolved
 
     def untrust_project(self, project_dir: Path) -> bool:
@@ -726,6 +807,7 @@ class ConfigService:
         trusted = [p for p in trusted if p != resolved]
         self.ensure_dirs()
         _write_json_file(self.trusted_projects_file, {"trusted": sorted(trusted)})
+        self.invalidate_cache()
         return True
 
 

@@ -1,5 +1,5 @@
 import json
-import token
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -29,7 +29,7 @@ from cremy.gui.theme import (
     ansi_hex,
     console,
 )
-from cremy.persistence.db import DataService
+from cremy.persistence.db import DataService, get_data_service
 from cremy.utils.format_time import format_duration
 from cremy.utils.helpers import save_usage
 
@@ -209,6 +209,8 @@ def render_event_stream(
         active_phase: Optional[str] = None
         thinking_committed = False
         content_committed = False
+        last_update_ts = 0.0
+        min_update_interval = 0.06
 
         def _stop_live():
             nonlocal live, active_phase
@@ -240,13 +242,14 @@ def render_event_stream(
                 if event.kind == "thinking":
                     _stop_spinner()
                     thinking_text += event.text
-                    max_thinking_lines = max(3, target_console.size.height - 6)
-                    renderable = _build_thinking_panel(
-                        thinking_text,
-                        is_thinking=True,
-                        max_lines=max_thinking_lines,
-                    )
+                    now = time.monotonic()
                     if live is None:
+                        max_thinking_lines = max(3, target_console.size.height - 6)
+                        renderable = _build_thinking_panel(
+                            thinking_text,
+                            is_thinking=True,
+                            max_lines=max_thinking_lines,
+                        )
                         live = Live(
                             renderable,
                             console=target_console,
@@ -256,20 +259,30 @@ def render_event_stream(
                         )
                         live.start()
                         active_phase = "thinking"
-                    else:
-                        live.update(renderable)
+                        last_update_ts = now
+                    elif (now - last_update_ts) >= min_update_interval:
+                        max_thinking_lines = max(3, target_console.size.height - 6)
+                        live.update(
+                            _build_thinking_panel(
+                                thinking_text,
+                                is_thinking=True,
+                                max_lines=max_thinking_lines,
+                            )
+                        )
+                        last_update_ts = now
 
                 elif event.kind == "content":
                     _stop_spinner()
                     if active_phase == "thinking":
                         _commit_thinking()
                     full_response_content += event.text
-                    max_content_lines = max(4, target_console.size.height - 4)
-                    renderable = _build_content_markdown(
-                        full_response_content,
-                        max_lines=max_content_lines,
-                    )
+                    now = time.monotonic()
                     if live is None:
+                        max_content_lines = max(4, target_console.size.height - 4)
+                        renderable = _build_content_markdown(
+                            full_response_content,
+                            max_lines=max_content_lines,
+                        )
                         live = Live(
                             renderable,
                             console=target_console,
@@ -279,8 +292,16 @@ def render_event_stream(
                         )
                         live.start()
                         active_phase = "content"
-                    else:
-                        live.update(renderable)
+                        last_update_ts = now
+                    elif (now - last_update_ts) >= min_update_interval:
+                        max_content_lines = max(4, target_console.size.height - 4)
+                        live.update(
+                            _build_content_markdown(
+                                full_response_content,
+                                max_lines=max_content_lines,
+                            )
+                        )
+                        last_update_ts = now
 
                 elif event.kind == "tool_calls":
                     _stop_spinner()
@@ -404,7 +425,7 @@ def render_conversation(
     Método para renderizar una conversación con los últimos mensajes en la terminal.
     """
     try:
-        ds = data_service if data_service is not None else DataService()
+        ds = data_service if data_service is not None else get_data_service()
         messages = ds.show_messages(uuid, limit)
         if not messages:
             print(f"\n{C_WARNING}No hay mensajes en esta conversación.{C_RESET}")
