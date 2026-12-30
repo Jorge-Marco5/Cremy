@@ -2,7 +2,6 @@ from typing import Any, Dict, List, Optional
 from cremy.tools.base import BaseTool
 from cremy.tools.definitions import (
     DateTimeTool,
-    CalculatorTool,
     ListFilesTool,
     ReadFileTool,
     WriteFileTool,
@@ -24,7 +23,6 @@ class ToolRegistry:
     def _register_default_tools(self):
         """Registra las herramientas integradas por defecto."""
         self.register(DateTimeTool())
-        self.register(CalculatorTool())
         self.register(ListFilesTool())
         self.register(ReadFileTool())
         self.register(WriteFileTool())

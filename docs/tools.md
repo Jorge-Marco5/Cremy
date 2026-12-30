@@ -100,9 +100,8 @@ Cremy/
 │   ├── loader.py                 # Descubrimiento y carga de custom tools (Nivel 1 y Nivel 2)
 │   ├── subprocess_tool.py        # Wrapper SubprocessTool para tools aisladas con tool.json
 │   └── definitions/              # Herramientas integradas por defecto (core, 100% stdlib)
-│       ├── __init__.py           # Exporta las 10 herramientas integradas
+│       ├── __init__.py           # Exporta las 9 herramientas integradas
 │       ├── datetime_tool.py      # get_current_datetime
-│       ├── calculator_tool.py    # calculator (AST seguro)
 │       ├── list_files_tool.py    # list_files (workspace / project)
 │       ├── read_file_tool.py     # read_file (rangos de líneas y numeración)
 │       ├── write_file_tool.py    # write_file (creación/sobrescritura controlada)
@@ -134,7 +133,6 @@ Cremy/
 | Herramienta | Nombre Interno | Alias | Confirmación | Estado por Defecto | Descripción |
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | **Fecha y Hora** | `get_current_datetime` | `/datetime`, `/time`, `/date`, `/fecha`, `/hora` | Automática | Activada | Obtiene la fecha, hora, día de la semana y formato ISO local. |
-| **Calculadora** | `calculator` | `/calc` | Automática | Activada | Evalúa operaciones matemáticas de forma segura mediante análisis sintáctico (`ast`), sin usar `eval()`. |
 | **Listar Archivos** | `list_files` | `/ls`, `/tree` | Automática | Activada | Lista archivos y subdirectorios en `workspace` o `project` respetando `max_depth`, `max_entries` y patrones bloqueados. |
 | **Leer Archivo** | `read_file` | `/read`, `/cat` | Automática | Activada | Lee archivos de texto en `workspace` o `project` con soporte de `start_line`, `max_lines` y numeración opcional (`include_line_numbers`). |
 | **Escribir Archivo** | `write_file` | `/write` | Requerida | Activada | Crea o sobrescribe un archivo UTF-8 en `workspace` (por defecto) o `project`. Exige `overwrite=true` si el archivo ya existe. |
@@ -165,8 +163,8 @@ python main.py enable_tool -t execute_bash
 
 ### 3. Configurar la política de confirmación
 ```bash
-python main.py tool_confirm -t calculator -v true
-python main.py tool_confirm -t calculator -v false
+python main.py tool_confirm -t read_file -v true
+python main.py tool_confirm -t read_file -v false
 ```
 
 ### 4. Conmutar herramientas globalmente

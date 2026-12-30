@@ -175,7 +175,7 @@ flowchart LR
 
 Durante `/plan <objetivo>`, Cremy activa `read_only_tools=True` tanto en el esquema enviado a Ollama como en el bucle de ejecución:
 
-* **Permitidas (`read_only = True`)**: `list_files`, `read_file`, `get_current_datetime`, `calculator`, `web_search`, `web_extraction`.
+* **Permitidas (`read_only = True`)**: `list_files`, `read_file`, `get_current_datetime`, `web_search`, `web_extraction`.
 * **Bloqueadas en planificación (`read_only = False`)**: `write_file`, `edit_file`, `delete_file`, `execute_bash` y cualquier herramienta personalizada que no declare explícitamente `read_only = True`.
 
 Si un modelo intenta invocar una herramienta mutadora durante la planificación, Cremy la rechaza con `ReadOnlyModeError` sin modificar ningún archivo.

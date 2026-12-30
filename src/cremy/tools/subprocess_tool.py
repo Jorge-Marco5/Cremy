@@ -7,6 +7,28 @@ from typing import Any, Dict, List, Optional
 
 from cremy.tools.base import BaseTool, ToolExecutionError
 
+_SENSITIVE_ENV_MARKERS = (
+    "API_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "CREDENTIAL",
+    "PRIVATE_KEY",
+    "AUTH",
+)
+
+
+def _build_sanitized_subprocess_env() -> Dict[str, str]:
+    """Filtra variables de entorno sensibles antes de lanzar una custom tool aislada."""
+    clean_env: Dict[str, str] = {}
+    for key, val in os.environ.items():
+        upper = key.upper()
+        if any(marker in upper for marker in _SENSITIVE_ENV_MARKERS):
+            continue
+        clean_env[key] = val
+    return clean_env
+
 
 def resolve_venv_python(tool_dir: Path) -> str:
     """Resuelve el intérprete Python del entorno virtual propio de la tool si existe,
@@ -156,6 +178,7 @@ class SubprocessTool(BaseTool):
                 argv,
                 input=stdin_json,
                 cwd=str(self.tool_dir),
+                env=_build_sanitized_subprocess_env(),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
