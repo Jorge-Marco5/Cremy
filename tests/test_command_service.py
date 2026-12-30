@@ -381,6 +381,52 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         # load_history_strings devuelve primero el más reciente (flecha Arriba)
         self.assertEqual(list(cs.historial.load_history_strings()), ["segundo mensaje", "primer mensaje"])
 
+    def test_slash_config_show_edit_set_unset_dispatch(self):
+        args = argparse.Namespace()
+        cmd_svc = CommandService()
+
+        with patch("cremy.core.core_service.show_config", return_value=0) as mock_show:
+            res_empty = cmd_svc.dispatch("/config", args)
+            self.assertTrue(res_empty.handled)
+            self.assertTrue(res_empty.should_skip_model)
+            mock_show.assert_called_once_with(args)
+
+        with patch("cremy.core.core_service.show_config", return_value=0) as mock_show:
+            res_cat = cmd_svc.dispatch("/config memory", args)
+            self.assertTrue(res_cat.handled)
+            mock_show.assert_called_once_with(args, category="memory")
+
+        with patch("cremy.core.config_editor.run_config_set", return_value=0) as mock_set:
+            res_set = cmd_svc.dispatch("/config set memory.compact_threshold 0.8 --scope workspace", args)
+            self.assertTrue(res_set.handled)
+            self.assertEqual(res_set.exit_code, 0)
+            mock_set.assert_called_once_with(
+                "memory.compact_threshold",
+                "0.8",
+                scope="workspace",
+                allow_cwd_project=False,
+            )
+
+        with patch("cremy.core.config_editor.run_config_unset", return_value=0) as mock_unset:
+            res_unset = cmd_svc.dispatch("/config unset options.temperature --scope=project", args)
+            self.assertTrue(res_unset.handled)
+            self.assertEqual(res_unset.exit_code, 0)
+            mock_unset.assert_called_once_with(
+                "options.temperature",
+                scope="project",
+                allow_cwd_project=False,
+            )
+
+        with patch("cremy.core.config_editor.run_interactive_config_editor", return_value=0) as mock_edit:
+            res_edit = cmd_svc.dispatch("/config edit environment --scope workspace", args)
+            self.assertTrue(res_edit.handled)
+            self.assertEqual(res_edit.exit_code, 0)
+            mock_edit.assert_called_once_with(
+                category="environment",
+                scope="workspace",
+                allow_cwd_project=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

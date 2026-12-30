@@ -289,6 +289,70 @@ class TestConfigService(unittest.TestCase):
         self.assertNotIn("usage", raw_settings)
         self.assertNotIn("system_prompt", raw_settings)
 
+    def test_set_and_unset_setting_across_scopes_and_memory_sources(self):
+        # Inicialmente memory.* reporta origen 'default'
+        base_resolved = self.svc.resolve()
+        self.assertEqual(base_resolved.sources["memory.compact_threshold"], "default")
+        self.assertEqual(base_resolved.sources["memory.enabled"], "default")
+
+        # set_setting en global con coerción y validación
+        path_g, val_g = self.svc.set_setting("memory.compact_threshold", "0.8", scope="global")
+        self.assertEqual(path_g, self.svc.settings_file)
+        self.assertAlmostEqual(val_g, 0.8)
+
+        # set_setting en project y project_local y workspace
+        self.svc.set_setting("options.temperature", "0.35", scope="project", project_dir=self.project_dir)
+        self.svc.set_setting("options.temperature", "0.2", scope="project_local", project_dir=self.project_dir)
+        self.svc.set_setting("memory.keep_recent_turns", "6", scope="workspace", workspace_dir=self.workspace_dir)
+        self.svc.set_setting(
+            "environment.blocked_project_patterns",
+            ".git, .env, *.secret",
+            scope="global",
+        )
+        self.svc.set_setting("memory.summary_model", "null", scope="global")
+
+        resolved = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+        self.assertAlmostEqual(resolved.settings["memory"]["compact_threshold"], 0.8)
+        self.assertEqual(resolved.sources["memory.compact_threshold"], "global")
+        self.assertEqual(resolved.settings["memory"]["keep_recent_turns"], 6)
+        self.assertEqual(resolved.sources["memory.keep_recent_turns"], "workspace")
+        self.assertIsNone(resolved.settings["memory"]["summary_model"])
+        self.assertAlmostEqual(resolved.settings["options"]["temperature"], 0.2)
+        self.assertEqual(resolved.sources["options.temperature"], "project_local")
+        self.assertEqual(
+            resolved.settings["environment"]["blocked_project_patterns"],
+            [".git", ".env", "*.secret"],
+        )
+
+        # unset_setting en project_local vuelve a heredar de project
+        _, removed = self.svc.unset_setting("options.temperature", scope="project_local", project_dir=self.project_dir)
+        self.assertTrue(removed)
+        after_unset = self.svc.resolve(project_dir=self.project_dir, workspace_dir=self.workspace_dir)
+        self.assertAlmostEqual(after_unset.settings["options"]["temperature"], 0.35)
+        self.assertEqual(after_unset.sources["options.temperature"], "project")
+
+        # unset_setting en global restablece a default (0.70)
+        _, reset = self.svc.unset_setting("memory.compact_threshold", scope="global")
+        self.assertTrue(reset)
+        after_reset = self.svc.resolve()
+        self.assertAlmostEqual(after_reset.settings["memory"]["compact_threshold"], 0.70)
+
+    def test_set_setting_rejects_invalid_keys_types_and_ranges(self):
+        with self.assertRaises(ValueError):
+            self.svc.set_setting("clave.desconocida", "123", scope="global")
+
+        with self.assertRaises(ValueError):
+            self.svc.set_setting("memory.compact_threshold", "1.5", scope="global")
+
+        with self.assertRaises(ValueError):
+            self.svc.set_setting("environment.sandbox.mode", "invalid_mode", scope="global")
+
+        with self.assertRaises(ValueError):
+            self.svc.set_setting("max_iterations", "0", scope="global")
+
+        with self.assertRaises(ValueError):
+            self.svc.set_setting("tools.enabled", "quizas", scope="global")
+
 
 if __name__ == "__main__":
     unittest.main()
