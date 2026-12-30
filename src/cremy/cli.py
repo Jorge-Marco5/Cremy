@@ -135,12 +135,35 @@ def main():
         parser_env = subparsers.add_parser("env", help="Mostrar rutas globales de Cremy y configuración de entornos")
         parser_env.set_defaults(func=show_env)
 
-        parser_config = subparsers.add_parser("config", help="Inspeccionar, inicializar y gestionar configuración por capas")
+        parser_config = subparsers.add_parser("config", help="Inspeccionar, editar, inicializar y gestionar configuración por capas")
         config_subparsers = parser_config.add_subparsers(title="Acciones de configuración", dest="config_action")
+
+        config_categories = ["general", "options", "tools", "environment", "memory"]
+        config_scopes = ["global", "project", "project_local", "workspace"]
 
         cfg_show = config_subparsers.add_parser("show", help="Mostrar configuración efectiva, orígenes y capas Markdown")
         cfg_show.add_argument("-p", "--project", help="Ruta del proyecto a evaluar junto con la configuración global")
+        cfg_show.add_argument("-c", "--category", choices=config_categories, help="Filtrar por categoría de configuración")
         cfg_show.set_defaults(func=config_handler)
+
+        cfg_edit = config_subparsers.add_parser("edit", help="Editar configuraciones interactivamente por categoría y ámbito")
+        cfg_edit.add_argument("category", nargs="?", choices=config_categories, help="Categoría a editar directamente (opcional)")
+        cfg_edit.add_argument("--scope", choices=config_scopes, default=None, help="Ámbito a editar (si se omite, pregunta interactivamente)")
+        cfg_edit.add_argument("-p", "--project", help="Ruta del proyecto para ámbitos project/project_local")
+        cfg_edit.set_defaults(func=config_handler)
+
+        cfg_set = config_subparsers.add_parser("set", help="Establecer una clave de configuración (soporta dot-path, ej. memory.compact_threshold)")
+        cfg_set.add_argument("key", help="Clave de configuración (ej. model, options.temperature, environment.sandbox.mode, memory.enabled)")
+        cfg_set.add_argument("value", help="Nuevo valor para la clave")
+        cfg_set.add_argument("--scope", choices=config_scopes, default="global", help="Ámbito donde guardar el cambio (por defecto global)")
+        cfg_set.add_argument("-p", "--project", help="Ruta del proyecto para ámbitos project/project_local")
+        cfg_set.set_defaults(func=config_handler)
+
+        cfg_unset = config_subparsers.add_parser("unset", help="Eliminar un override en un ámbito o restablecer a default en global")
+        cfg_unset.add_argument("key", help="Clave de configuración a restablecer o eliminar")
+        cfg_unset.add_argument("--scope", choices=config_scopes, default="global", help="Ámbito donde eliminar/restablecer (por defecto global)")
+        cfg_unset.add_argument("-p", "--project", help="Ruta del proyecto para ámbitos project/project_local")
+        cfg_unset.set_defaults(func=config_handler)
 
         cfg_init = config_subparsers.add_parser("init", help="Inicializar plantilla settings.json y AGENTS.md")
         cfg_init.add_argument("--scope", choices=["global", "project", "workspace"], default="project", help="Ámbito a inicializar")

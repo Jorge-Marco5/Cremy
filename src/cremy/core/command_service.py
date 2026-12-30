@@ -40,7 +40,7 @@ class CommandService:
         "help": "Muestra la guía de comandos slash y herramientas disponibles.",
         "tools": "Muestra el estado detallado de las herramientas del sistema.",
         "env": "Muestra el estado de los entornos activos (workspace, project y sandbox).",
-        "config": "Muestra la configuración efectiva, orígenes y capas AGENTS.md/CREMY.md.",
+        "config": "Muestra o edita configuración (/config [show|edit|set|unset] [categoría|clave]).",
         "project": "Vincula o desvincula un proyecto del usuario (/project <ruta> o /project off).",
         "clear": "Limpia el contexto de la conversación en memoria.",
         "compact": "Resume y compacta el historial antiguo en memoria para ahorrar contexto.",
@@ -384,9 +384,7 @@ class CommandService:
             return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
 
         if cmd == "config":
-            from cremy.core.core_service import show_config
-            show_config(args)
-            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+            return self._handle_config_command(args_str, args)
 
         if cmd == "project":
             from cremy.core.environment import env_manager
@@ -506,6 +504,106 @@ class CommandService:
             return self._handle_plan_command(args_str, args)
 
         return CommandDispatchResult(is_command=True, handled=False)
+
+    def _handle_config_command(self, args_str: str, args: Any) -> CommandDispatchResult:
+        """Gestiona visualización y edición de configuración desde sesión (/config)."""
+        from cremy.core.config_editor import (
+            run_config_set,
+            run_config_unset,
+            run_interactive_config_editor,
+        )
+        from cremy.core.config_schema import CONFIG_CATEGORIES
+        from cremy.core.core_service import show_config
+
+        cleaned = (args_str or "").strip()
+        if not cleaned:
+            show_config(args)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        try:
+            raw_tokens = shlex.split(cleaned)
+        except ValueError:
+            raw_tokens = cleaned.split()
+
+        # Extraer opción --scope <val> o --scope=<val>
+        scope: Optional[str] = None
+        tokens: List[str] = []
+        i = 0
+        while i < len(raw_tokens):
+            tok = raw_tokens[i]
+            if tok == "--scope" and i + 1 < len(raw_tokens):
+                scope = raw_tokens[i + 1]
+                i += 2
+                continue
+            if tok.startswith("--scope="):
+                scope = tok.split("=", 1)[1]
+                i += 1
+                continue
+            tokens.append(tok)
+            i += 1
+
+        if not tokens:
+            show_config(args)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        subcmd = tokens[0].lower()
+        rest = tokens[1:]
+
+        if subcmd in ("help", "-h", "--help"):
+            print(f"\n{C_INFO}Uso de /config:{C_RESET}")
+            print(f"  • {C_SUCCESS}/config{C_RESET}                                    — Muestra la configuración completa actual")
+            print(f"  • {C_SUCCESS}/config show [categoría]{C_RESET}                  — Filtra por categoría ({', '.join(CONFIG_CATEGORIES.keys())})")
+            print(f"  • {C_SUCCESS}/config edit [categoría] [--scope <s >]{C_RESET}   — Asistente interactivo por categoría")
+            print(f"  • {C_SUCCESS}/config set <clave> <valor> [--scope <s>]{C_RESET} — Edita una clave directamente")
+            print(f"  • {C_SUCCESS}/config unset <clave> [--scope <s>]{C_RESET}       — Elimina override o restablece default\n")
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True)
+
+        if subcmd == "show":
+            cat = rest[0] if rest else None
+            code = show_config(args, category=cat)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=code)
+
+        if subcmd in CONFIG_CATEGORIES:
+            code = show_config(args, category=subcmd)
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=code)
+
+        if subcmd == "edit":
+            cat = rest[0] if rest else None
+            code = run_interactive_config_editor(
+                category=cat,
+                scope=scope,
+                allow_cwd_project=False,
+            )
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=code)
+
+        if subcmd == "set":
+            if len(rest) < 2:
+                print(f"\n{C_WARNING}Uso: {C_INFO}/config set <clave> <valor> [--scope global|project|project_local|workspace]{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=1)
+            key = rest[0]
+            value = " ".join(rest[1:])
+            code = run_config_set(
+                key,
+                value,
+                scope=scope or "global",
+                allow_cwd_project=False,
+            )
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=code)
+
+        if subcmd == "unset":
+            if len(rest) < 1:
+                print(f"\n{C_WARNING}Uso: {C_INFO}/config unset <clave> [--scope global|project|project_local|workspace]{C_RESET}\n")
+                return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=1)
+            code = run_config_unset(
+                rest[0],
+                scope=scope or "global",
+                allow_cwd_project=False,
+            )
+            return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=code)
+
+        print(f"\n{C_ERROR}Subcomando de /config no reconocido: '{subcmd}'.{C_RESET}")
+        print(f"{C_MUTED}Usa '/config help' para ver las opciones disponibles.{C_RESET}\n")
+        return CommandDispatchResult(is_command=True, handled=True, should_skip_model=True, exit_code=1)
 
     def _get_active_workspace_dir(self):
         """Retorna el `workspace_dir` del entorno activo si existe."""
