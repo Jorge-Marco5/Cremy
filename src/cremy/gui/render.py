@@ -4,7 +4,6 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from halo import Halo
 from rich.console import Console, Group
 from rich.live import Live
 from rich.markdown import Markdown
@@ -362,7 +361,10 @@ def render_response(
     """
     Método para obtener y renderizar la respuesta del modelo en la terminal.
     """
-    spinner = Halo(text=f"{C_INFO}Pensando...{C_RESET}", spinner="dots")
+    spinner = target_console.status(
+        f"[{CatppuccinMocha.SKY}]Pensando...[/]",
+        spinner="dots",
+    )
     print(f"\n{C_ASSISTANT}Model: {agent}{C_RESET}")
     spinner.start()
 
