@@ -260,7 +260,7 @@ class TestCommandService(unittest.TestCase):
 
 class TestCoreServiceCommandIntegration(unittest.TestCase):
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_instant_req_with_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace(text="/datetime")
@@ -273,7 +273,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertIn("[Herramienta ejecutada manualmente: get_current_datetime]", user_input_arg)
         self.assertIn('"datetime"', user_input_arg)
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_instant_req_with_session_command_help(self, mock_send_req):
         args = argparse.Namespace(text="/help")
         with patch("cremy.core.command_service.command_service.show_help"):
@@ -281,7 +281,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             mock_send_req.assert_not_called()
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_handle_interactive_chat_turn_normal_text(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -291,7 +291,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_send_req.assert_called_once_with(args, user_input="Hola asistente")
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_handle_interactive_chat_turn_tool_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -303,7 +303,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         user_input_arg = mock_send_req.call_args[1].get("user_input")
         self.assertIn('"datetime"', user_input_arg)
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_handle_interactive_chat_turn_image_command(self, mock_send_req):
         mock_send_req.return_value = 0
         args = argparse.Namespace()
@@ -313,7 +313,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_send_req.assert_called_once_with(args, user_input="¿Qué hay aquí?", images=["test.png"])
 
-    @patch("cremy.core.core_service.send_chat_request")
+    @patch("cremy.core.session_service.send_chat_request")
     def test_handle_interactive_chat_turn_image_without_path(self, mock_send_req):
         args = argparse.Namespace()
         should_continue, code = handle_interactive_chat_turn("/image", args)
@@ -334,7 +334,7 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         self.assertFalse(should_continue)
         self.assertEqual(code, 0)
 
-    @patch("cremy.core.core_service.command_service.execute_manual_tool")
+    @patch("cremy.core.session_service.command_service.execute_manual_tool")
     def test_handle_interactive_chat_turn_bang_shortcut(self, mock_exec):
         args = argparse.Namespace()
 
@@ -382,13 +382,13 @@ class TestCoreServiceCommandIntegration(unittest.TestCase):
         args = argparse.Namespace()
         cmd_svc = CommandService()
 
-        with patch("cremy.core.core_service.show_config", return_value=0) as mock_show:
+        with patch("cremy.core.config_views.show_config", return_value=0) as mock_show:
             res_empty = cmd_svc.dispatch("/config", args)
             self.assertTrue(res_empty.handled)
             self.assertTrue(res_empty.should_skip_model)
             mock_show.assert_called_once_with(args)
 
-        with patch("cremy.core.core_service.show_config", return_value=0) as mock_show:
+        with patch("cremy.core.config_views.show_config", return_value=0) as mock_show:
             res_cat = cmd_svc.dispatch("/config memory", args)
             self.assertTrue(res_cat.handled)
             mock_show.assert_called_once_with(args, category="memory")

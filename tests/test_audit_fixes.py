@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from cremy.core.core_service import select_conversation, show_models
 from cremy.core.environment import SessionEnvironment
+from cremy.core.ollama_client import chat_completion_sync, fetch_ollama_models
 from cremy.tools.subprocess_tool import SubprocessTool
 
 
@@ -76,9 +77,9 @@ class TestAuditFixes(unittest.TestCase):
         fake_response.__exit__.return_value = False
 
         with (
-            patch("cremy.core.core_service.get_config", side_effect=lambda k: "http://localhost:11434" if k == "url" else "model-with-ctx:latest"),
-            patch("cremy.core.core_service.write_config") as mock_write,
-            patch("cremy.core.core_service.urllib.request.urlopen", return_value=fake_response),
+            patch("cremy.core.models_service.get_config", side_effect=lambda k: "http://localhost:11434" if k == "url" else "model-with-ctx:latest"),
+            patch("cremy.core.models_service.write_config") as mock_write,
+            patch("cremy.core.ollama_client.urllib.request.urlopen", return_value=fake_response),
         ):
             code = show_models(argparse.Namespace())
             self.assertEqual(code, 0)
@@ -89,12 +90,58 @@ class TestAuditFixes(unittest.TestCase):
 
     def test_select_conversation_handles_empty_list(self):
         with (
-            patch("cremy.core.core_service.dataservice.show_all", return_value=[]),
-            patch("cremy.core.core_service.questionary.select") as mock_select,
+            patch("cremy.core.session_service.dataservice.show_all", return_value=[]),
+            patch("cremy.core.session_service.questionary.select") as mock_select,
         ):
             result = select_conversation()
             self.assertIsNone(result)
             mock_select.assert_not_called()
+
+    def test_ollama_client_fetch_models_and_sync_completion(self):
+        tags_resp = MagicMock()
+        tags_resp.read.return_value = json.dumps({"models": [{"name": "llama3:8b"}]}).encode("utf-8")
+        tags_resp.__enter__.return_value = tags_resp
+        tags_resp.__exit__.return_value = False
+
+        with patch("cremy.core.ollama_client.urllib.request.urlopen", return_value=tags_resp) as mock_open:
+            models = fetch_ollama_models("http://localhost:11434/")
+            self.assertEqual(len(models), 1)
+            self.assertEqual(models[0]["name"], "llama3:8b")
+            req_arg = mock_open.call_args[0][0]
+            self.assertEqual(req_arg.full_url, "http://localhost:11434/api/tags")
+
+        chat_resp = MagicMock()
+        chat_resp.read.return_value = json.dumps({"message": {"content": "  Resumen listo  "}}).encode("utf-8")
+        chat_resp.__enter__.return_value = chat_resp
+        chat_resp.__exit__.return_value = False
+
+        with patch("cremy.core.ollama_client.urllib.request.urlopen", return_value=chat_resp) as mock_open:
+            text = chat_completion_sync(
+                "http://localhost:11434",
+                "llama3:8b",
+                [{"role": "user", "content": "Resume esto"}],
+                options={"temperature": 0.2},
+            )
+            self.assertEqual(text, "Resumen listo")
+            req_arg = mock_open.call_args[0][0]
+            self.assertEqual(req_arg.full_url, "http://localhost:11434/api/chat")
+
+    def test_core_service_facade_reexports_all_handlers(self):
+        import cremy.core.core_service as facade
+        for attr in (
+            "instant_req",
+            "chat",
+            "continue_chat",
+            "delete_chat",
+            "show_models",
+            "show_tools",
+            "show_env",
+            "show_config",
+            "config_handler",
+            "select_conversation",
+            "render_banner",
+        ):
+            self.assertTrue(hasattr(facade, attr), msg=f"Falta re-export '{attr}' en core_service")
 
     def test_subprocess_tool_strips_sensitive_env_vars(self):
         with tempfile.TemporaryDirectory() as tmp:

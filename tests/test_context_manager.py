@@ -107,7 +107,7 @@ class TestContextManager(unittest.TestCase):
         # Si está deshabilitado no compacta
         self.assertFalse(cm.should_compact(context_limit=10000, memory_cfg={**cfg, "enabled": False}))
 
-    @patch("cremy.core.context_manager.urllib.request.urlopen")
+    @patch("cremy.core.ollama_client.urllib.request.urlopen")
     def test_compact_updates_summary_trims_messages_and_persists(self, mock_urlopen):
         mock_urlopen.return_value = _FakeSummaryResponse(
             "## Objetivo actual\nProbar memoria.\n## Acciones realizadas y resultados\n- Turnos 1 y 2 resumidos."
@@ -140,7 +140,7 @@ class TestContextManager(unittest.TestCase):
         self.assertIn("Probar memoria", cm.summary)
         fake_db.update_conversation_memory.assert_called_once_with("conv-123", cm.summary, 4)
 
-    @patch("cremy.core.context_manager.urllib.request.urlopen", side_effect=RuntimeError("offline"))
+    @patch("cremy.core.ollama_client.urllib.request.urlopen", side_effect=RuntimeError("offline"))
     def test_compact_handles_ollama_error_gracefully(self, _mock_urlopen):
         store = [
             {"id": 1, "role": "user", "content": "Turno 1"},

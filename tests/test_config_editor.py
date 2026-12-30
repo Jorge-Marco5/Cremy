@@ -171,7 +171,7 @@ class TestConfigEditor(unittest.TestCase):
 
     def test_config_handler_without_action_shows_full_config(self):
         args = argparse.Namespace(config_action=None, project=None, category=None)
-        with patch("cremy.core.core_service.show_config", return_value=0) as mock_show:
+        with patch("cremy.core.config_views.show_config", return_value=0) as mock_show:
             code = config_handler(args)
         self.assertEqual(code, 0)
         mock_show.assert_called_once_with(args)

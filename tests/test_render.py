@@ -155,13 +155,14 @@ class TestRenderModule(unittest.TestCase):
                 self.assertIn("Respuesta visible", output)
 
     @patch("cremy.gui.render.save_usage")
-    @patch("cremy.gui.render.Halo")
     @patch("cremy.gui.render.stream_ollama_chat")
     def test_render_response_network_error_vs_render_error(
-        self, mock_stream, mock_halo, mock_save_usage
+        self, mock_stream, mock_save_usage
     ):
         req = urllib.request.Request("http://localhost:11434/api/chat")
         test_console, _ = _make_test_console()
+        mock_status = MagicMock()
+        test_console.status = MagicMock(return_value=mock_status)
 
         # 1. Error de red -> debe mencionar ollama serve
         mock_stream.side_effect = urllib.error.URLError("Connection refused")
