@@ -281,8 +281,8 @@ class DataService:
         """Elimina una conversation de la tabla de configuraciones."""
         try:
             cursor = self.conn.cursor()
-            cursor.execute("DELETE FROM conversations WHERE uuid = ?", (uuid,))
             cursor.execute("DELETE FROM messages WHERE conversation_uuid = ?", (uuid,))
+            cursor.execute("DELETE FROM conversations WHERE uuid = ?", (uuid,))
             self.conn.commit()
             return True
         except sqlite3.Error as e:
